@@ -250,6 +250,31 @@ async function caseRun(name, fn) {
         check('公式在自己的框里能左右滑', r.kd && r.kd[0] > r.kd[1] && r.kd[2] === 'auto', r.kd);
     });
 
+    // 2026-10-23 三站对比（本站 / Mathematical-formulas / MyKnowledgeBase）：分词规则对齐数学站之前，这里除了金额那条都是红的
+    await caseRun('公式识别跟姊妹站一致：$a$, $b$ / 纯数字 / \\( \\) \\[ \\] / 隔空行 / 连续行间公式不吞正文 / 金额不误判', async () => {
+        const B = '\\';
+        const doc = ['# 公式识别', '',
+            '设 $a$, $b$ 都是实数', '',
+            '设 $0$、$100$ 和 $0.5$ 三个数', '',
+            '取 $' + B + 'frac{1}{2}$2 倍', '',
+            '行内 ' + B + '(x^2' + B + ') 结束', '',
+            B + '[y^2+1' + B + ']', '',
+            '说明 ' + B + '[这是注释' + B + '] 结束', '',
+            '$$', B + 'int_0^1 x' + B + ',dx', '$$', '', '正态分布的密度函数：', '',
+            '$$', '', 'a^2 + b^2', '', '$$', '', '后文', '',
+            '花了 $5 和 $10，spent $5 and $10 today'].join('\n');
+        await reset(m, dbJs([{ id: 'a', title: '公式识别', content: doc }]));
+        await openFromDrawer(m, '公式识别'); await sleep(1200);
+        // 公式外面的文字：去掉 KaTeX 渲染出的公式再取
+        const r = await m.ev("(() => { const c = document.getElementById('reader-content').cloneNode(true); const n = c.querySelectorAll('.katex').length; const nd = c.querySelectorAll('.katex-display').length; c.querySelectorAll('.katex').forEach(x => x.remove()); return { n, nd, outside: c.textContent }; })()");
+        // 行内 7 个（a、b、0、100、0.5、frac、x^2）+ 行间 3 个（y^2+1、int、a^2+b^2）
+        check('10 个公式都渲染（行间 3 个）', r.n === 10 && r.nd === 3, { n: r.n, nd: r.nd });
+        check('公式外面没有露出 $ / $$ / \\( / \\[ 和公式源码', !/\$|\\\(|\\\[|frac|int_0/.test(r.outside.replace(/\$5 和 \$10|\$5 and \$10/g, '')), r.outside.slice(0, 300));
+        check('转义的方括号里是中文：原样显示成 [这是注释]', r.outside.includes('[这是注释]'), r.outside.slice(0, 300));
+        check('隔空行公式之间的正文没被吞', ['正态分布的密度函数：', '后文'].every(s => r.outside.includes(s)), r.outside.slice(0, 300));
+        check('金额照样不当公式', r.outside.includes('花了 $5 和 $10') && r.outside.includes('spent $5 and $10'), r.outside.slice(-80));
+    });
+
     await caseRun('P2-3 文档里的 <style> / 固定定位不再影响整个应用', async () => {
         await reset(m, dbJs([{ id: 'a', title: '样式', content: '<style>header{background:olive!important}</style>\n\n# 样式\n\n段落\n\n<style>body{display:none}</style>\n\n<div style="position:fixed;inset:0;z-index:99999;background:red">盖住</div>\n\n<form action="https://example.com"><input name="p"></form>' }]));
         await openFromDrawer(m, '样式'); await sleep(800);

@@ -518,34 +518,107 @@
         // ================= 数学公式（KaTeX） =================
         // 2026-10-06 换掉了 marked-katex-extension：它的规则要求 $ 前后必须是空格或标点，
         // 中文里公式几乎都是紧贴着字写的——「面积是$\pi r^2$平方米」「质能方程：$E = mc^2$」
-        // 实测原样显示成 $…$。分词规则改成跟 MyKnowledgeBase（public/math-extension.js）
-        // 完全一样，两个站从此对同一份 markdown 判出同样的公式；渲染仍然用 KaTeX。
-        // 规则：$$…$$ 是行间公式；$…$ 是行内公式，前后不要求空格；但看起来像金额的不算——
-        // 「$5$」「$19.99，那件 $5」这类（收尾的 $ 后紧跟数字，或者开头就是金额）。
-        function looksLikeMoney(inner, restAfterMatch) {
-            if (/^\d[\d,]*(\.\d{1,2})?$/.test(inner)) return true;
-            if (/^\d[\d,]*(\.\d{1,2})?[，,。.、]/.test(inner)) return true;
-            if (restAfterMatch && /[\d,]/.test(restAfterMatch[0])) return true;
-            return false;
-        }
+        // 实测原样显示成 $…$。渲染仍然用 KaTeX。
+        // 2026-10-23 分词规则整份对齐姊妹站 Mathematical-formulas（2026-10-18 版），MyKnowledgeBase 同一天也对齐，
+        // 三个站对同一份 markdown 判出同样的公式。三站对比实测，原来这几种显示错：
+        //   · 「设 $a$, $b$ 都是实数」显示成「$a,b$」——收尾 $ 后面跟英文逗号就当金额，前一个公式被拒，
+        //     中间的「$, $」反被配成一个公式；
+        //   · $0$、$100$、$0.5$ 当金额不渲染——数学文档里它们都是真公式；
+        //   · 「$\frac{1}{2}$2 倍」不渲染；
+        //   · $$ 跟公式之间隔了空行的不认；LaTeX 原生定界符 \( \) \[ \] 不认。
+        // 金额防护换成下面两条判据（looksLikeProse + 「闭合 $ 后紧跟数字」），原来那几种金额写法照样不当公式（测试钉着）。
+
+        // 判断一段内容更像正文而不是数学：花括号里的东西（\text{其他}、\frac{甲}{乙}）
+        // 是合法的公式内容，由内向外逐层剥掉之后，外面若还剩中文/全角标点，那就是正文。
+        // 金额误配对（"$5 和 $"）和被转义的方括号（"\[这是方括号\]"）都靠这条识别。
+        const looksLikeProse = (s) => {
+            let bare = s;
+            for (let i = 0; i < 5 && /\{[^{}]*\}/.test(bare); i++) bare = bare.replace(/\{[^{}]*\}/g, '');
+            return /[一-鿿　-〿＀-￯]/.test(bare);
+        };
+        const renderMath = (text, displayMode) => katex.renderToString(text.trim(), { throwOnError: false, displayMode, output: 'html' });
+
         const mathExtension = {
             name: 'math',
             level: 'inline',
-            start(src) { return src.indexOf('$'); },
+            // 除了 $，还要盯住 \( 和 \[ ——它们是 LaTeX 原生定界符；不在这里截住，markdown 会把反斜杠当转义吃掉。
+            start(src) {
+                const idx = [src.indexOf('$'), src.indexOf('\\('), src.indexOf('\\[')].filter(i => i >= 0);
+                return idx.length ? Math.min.apply(null, idx) : -1;
+            },
             tokenizer(src) {
+                const blockRule = /^\$\$([\s\S]+?)\$\$/;
+                // 允许公式内部前后带空格（兼容 `$ E[X] $` 这种手写习惯）；(?:\\.|[^$\n]) 让 \$ 这种转义的美元符号不会提前结束公式
+                const inlineRule = /^\$((?:\\.|[^\$\n])+?)\$/;
+                // LaTeX 原生定界符。marked 会把 \( 解析成转义的左括号并吃掉反斜杠，所以必须在这一层先接住。
+                const nativeBlockRule = /^\\\[([\s\S]+?)\\\]/;
+                const nativeInlineRule = /^\\\(([\s\S]+?)\\\)/;
                 let match;
-                if ((match = /^\$\$([\s\S]+?)\$\$/.exec(src))) {
+                if ((match = blockRule.exec(src))) {
                     return { type: 'math', raw: match[0], text: match[1], displayMode: true };
-                }
-                // (?:\\.|[^$\n]) 让 \$ 这种转义的美元符号不会提前结束公式
-                if ((match = /^\$((?:\\.|[^$\n])+?)\$/.exec(src))) {
-                    if (looksLikeMoney(match[1].trim(), src.slice(match[0].length))) return false;
+                } else if ((match = nativeBlockRule.exec(src))) {
+                    // \[ 在 markdown 里本来是"转义的左方括号"，内容是正文时要还回去
+                    if (looksLikeProse(match[1])) return false;
+                    return { type: 'math', raw: match[0], text: match[1], displayMode: true };
+                } else if ((match = nativeInlineRule.exec(src))) {
+                    if (looksLikeProse(match[1])) return false;
                     return { type: 'math', raw: match[0], text: match[1], displayMode: false };
+                } else if ((match = inlineRule.exec(src))) {
+                    // 判据不能看"内容像不像数字"——$0$、$0.5$、$100$ 在数学文档里全是真公式。
+                    // 金额里的 $ 是孤立的前缀符号，数学公式的 $ 是成对的；一旦误配对，被夹进这对 $ 里的必然是正文。
+                    const body = match[1];
+                    const rest = src.slice(match[0].length);
+                    // ① 花括号之外还夹着中文/全角标点 → 这对 $ 跨过了正文（"$5 和 $"），不是公式
+                    if (looksLikeProse(body)) return false;
+                    // ② 不含任何 LaTeX 命令，且闭合的 $ 后面紧跟数字 → 那个 $ 其实是下一处金额的起始
+                    //    （"spent $5 and $10" 会被配成 "$5 and $"，其后紧跟 10）。含 \cup 这类命令的不适用，免得误伤 "$\frac{1}{2}$2 倍"。
+                    if (!/\\[a-zA-Z]/.test(body) && /^\d/.test(rest)) return false;
+                    return { type: 'math', raw: match[0], text: body, displayMode: false };
                 }
                 return false;
             },
             renderer(token) {
-                return katex.renderToString(token.text.trim(), { throwOnError: false, displayMode: token.displayMode, output: 'html' });
+                return renderMath(token.text, token.displayMode);
+            }
+        };
+
+        // $$ 和公式之间隔了空行时，marked 会先按块级把它们切成不同段落，上面那个 inline 扩展就永远配不上对。
+        // 这里补一个 block 级扩展，在块级切分之前接住。【刻意收窄】只认"$$ 后面紧跟空行"这一种，
+        // 其余写法一律不碰（block 扩展的 start() 会成为段落的截断点）。
+        // 数学站 2026-10-18 修过的坑（这里一开始就带着修法）：多行公式「$$\n公式\n$$」的结尾 $$ 后面也常跟空行，
+        // start() 若把这个结尾当成新公式的开头，会一直配到下一个公式的开头 $$，把中间的正文当公式吞掉。
+        // 所以数这一段（上一个空行之后）里它前面有几个 $$，奇数个说明它是在给前面的公式收尾，跳过；配出来的内容里夹着 $$ 的也不算。
+        const MATH_BLOCK_RULE = /^\$\$[ \t]*\n(?:[ \t]*\n)+([\s\S]+?)\n(?:[ \t]*\n)*[ \t]*\$\$(?:\n|$)/;
+        const matchMathBlock = (src) => {
+            const m = MATH_BLOCK_RULE.exec(src);
+            if (!m || /\$\$/.test(m[1]) || !m[1].trim()) return null;
+            return m;
+        };
+        const mathBlockExtension = {
+            name: 'mathBlock',
+            level: 'block',
+            start(src) {
+                const re = /(?:^|\n)[ \t]*\$\$[ \t]*\n[ \t]*\n/g;
+                let m;
+                while ((m = re.exec(src))) {
+                    const at = m.index + m[0].indexOf('$$');
+                    re.lastIndex = m.index + 1;
+                    const parts = src.slice(0, at).split(/\n[ \t]*\n/);
+                    let n = (parts[parts.length - 1].match(/\$\$/g) || []).length;
+                    // marked 调 start() 时传的是去掉第一个字符的 src：这一段开头的「$$」只剩一个「$」，补上
+                    if (parts.length === 1 && /^\$(?!\$)/.test(src)) n++;
+                    if (n % 2 === 1) continue; // 前面的公式的结尾
+                    if (matchMathBlock(src.slice(at))) return at;
+                }
+                return -1;
+            },
+            tokenizer(src) {
+                const match = matchMathBlock(src);
+                if (!match) return false;
+                return { type: 'mathBlock', raw: match[0], text: match[1].trim() };
+            },
+            renderer(token) {
+                return renderMath(token.text, true);
             }
         };
 
@@ -629,7 +702,7 @@
                     return hljs.highlight(code, { language }).value;
                 }
             }),
-            { extensions: [mathExtension], tokenizer: cjkAutolinkTokenizer },
+            { extensions: [mathBlockExtension, mathExtension], tokenizer: cjkAutolinkTokenizer },
             markedFootnote({ description: '脚注', headingClass: 'sr-only', backRefLabel: '返回引用处 {0}' }),
             markedAlert(),
             {
