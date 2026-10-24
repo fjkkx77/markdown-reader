@@ -943,7 +943,8 @@ async function caseRun(name, fn) {
 
     await caseRun('编辑页目录（手机）：顶栏按钮打开、点了跳过去、改了内容目录跟着变', async () => {
         await reset(m, dbJs([{ id: 'a', title: '目录', content: TOC_DOC }]));
-        await openFromDrawer(m, '目录'); await sleep(800);
+        // 文档里有公式：等公式渲染完、阅读页目录生成出来再取（数学公式阅读器的 MathJax 是按需加载的，要好几秒）
+        await openFromDrawer(m, '目录'); await waitFor(m, "currentState === 'read' && document.querySelectorAll('#toc-content .toc-link').length > 0", 20000);
         const readToc = await tocItems(m);
         await m.ev("switchState('edit')"); await sleep(800);
         check('编辑页顶栏有目录按钮', await m.ev("document.getElementById('btn-toc-toggle').getClientRects().length > 0"));
