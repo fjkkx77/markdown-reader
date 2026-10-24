@@ -982,15 +982,15 @@ async function caseRun(name, fn) {
 
     await caseRun('编辑页目录：标题里有 < & 这类字符，跟阅读页显示的一样', async () => {
         // 第二轮复审：行内代码里的 &amp; 原样显示（不还原成 &）；只有一个锚点标签、没有字的标题不显示标签源码
-        const doc = '# 比较 x<y && y>z\n\n## A &amp; B &#x4e2d;\n\n## 用 <b>粗</b> 写的\n\n## 代码 `&amp;` 原样\n\n## <a id="x"></a>\n\n正文';
+        const doc = '# 比较 x<y && y>z\n\n## A &amp; B &#x4e2d;\n\n## 用 <b>粗</b> 写的\n\n## 代码 `&amp;` 原样\n\n## <a id="x"></a>\n\n## ![logo](a.png) 带图片的标题\n\n正文';
         await reset(m, dbJs([{ id: 'a', title: '符号', content: doc }]));
         await openFromDrawer(m, '符号'); await sleep(600);
         // 阅读页那条没有字的标题会显示成一条空白；编辑页干脆不收——比较时去掉它
-        const readToc = (await tocItems(m)).filter(s => s.trim().length > 1);
+        const readToc = (await tocItems(m)).filter(s => s.trim().length > 1).map(s => s.replace(/^(\d) +/, '$1 ').trim());
         await m.ev("switchState('edit')"); await sleep(600);
         await m.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(450);
         const items = await tocItems(m);
-        check('编辑页目录文字 = 阅读页目录文字', J(items) === J(readToc) && items.includes('2 代码 &amp; 原样'), { items, readToc });
+        check('编辑页目录文字 = 阅读页目录文字（含图片的标题不带图片说明文字）', J(items) === J(readToc) && items.includes('2 代码 &amp; 原样') && items.includes('2 带图片的标题'), { items, readToc });
         check('没有字的标题不显示成 <a id=…> 这种源码', !items.some(s => s.includes('<a')), items);
         await m.ev('closeTocMobile()'); await sleep(350);
     });
@@ -1137,6 +1137,13 @@ async function caseRun(name, fn) {
         check('重置时弹出确认框', await dlgClick(d, '恢复'));
         await sleep(500);
         check('重置后目录里没有刚才打字加的标题', !(await tocItems(d)).includes('2 打字加的标题'), await tocItems(d));
+
+        // 第三轮复审：删掉一行、250ms 内马上点目录，位置要按删完的内容算
+        const r3 = await d.ev(`(() => { const v = editorTextarea.value; const i = v.indexOf('第1章正文第1段'); const e = v.indexOf('\\n', i) + 1;
+            editorTextarea.value = v.slice(0, i) + v.slice(e); editorTextarea.dispatchEvent(new Event('input'));
+            [...document.querySelectorAll('#toc-content .toc-link')].find(a => a.textContent === '第5章').click();
+            const w = editorTextarea.value, s = editorTextarea.selectionStart; return w.slice(w.lastIndexOf('\\n', s - 1) + 1, s); })()`);
+        check('刚删了一行马上点「第5章」，光标落在「## 第5章」', r3 === '## 第5章', r3);
 
         // 复审：从编辑页回阅读页，新内容还没渲染完那一下，阅读页的目录高亮不能读到编辑页的条目报错
         d.errors.length = 0;

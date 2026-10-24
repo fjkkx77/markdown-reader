@@ -1196,7 +1196,7 @@
             if (prevState === 'edit') {
                 clearTimeout(previewTimer); previewDirty = false; // 离开编辑页：还没到点的预览渲染作废
                 // 编辑页的目录也撤掉：阅读页渲染完才换上它自己的目录，这中间别还挂着编辑页的条目
-                clearTimeout(editTocTimer); tocContent.innerHTML = ''; editTocLinks = []; activeTocLink = null; editTocKey = null; tocPending = null;
+                clearEditToc(); tocPending = null;
             }
             hideResumePill();
             disablePosSave();
@@ -2550,16 +2550,22 @@
         let editTocLinks = [];
         let tocPending = null;        // 目录里刚点的那条 { offset, line, bodyLine }；光标一动、或手动滑动编辑框 / 预览，就清掉
         let editTocKey = null, editTocTimer = null;
+        function clearEditToc() {
+            clearTimeout(editTocTimer); editTocTimer = null;
+            tocContent.innerHTML = ''; editTocLinks = []; activeTocLink = null; editTocKey = null;
+        }
         let entityDecoder = null, tocMarked = null;
         function plainInline(tokens) {
             let s = '';
             for (const t of tokens || []) {
                 if (t.type === 'html') continue;                  // 行内 HTML 标签本身不算字，标签中间的字是单独的 text
+                // 图片的说明文字、换行：阅读页目录取的是标题的 textContent，这两样都不出字，这里也不出
+                //（图片 token 自己也带着 tokens，这条必须排在下面的递归前面）
+                if (t.type === 'image' || t.type === 'br') continue;
                 if (Array.isArray(t.tokens) && t.tokens.length) s += plainInline(t.tokens);
-                else if (t.type === 'br') s += ' ';
                 // 只有普通文字里的 &amp; 要还原成 &；行内代码、反斜杠转义里的是用户要原样显示的字（阅读页也原样显示）
                 else if (t.type === 'text') s += decodeEntities(t.text);
-                else if (typeof t.text === 'string') s += t.text;  // codespan / escape / 图片的 alt / 公式源码
+                else if (typeof t.text === 'string') s += t.text;  // codespan / escape / 公式源码
             }
             return s;
         }
@@ -2585,7 +2591,7 @@
             const walk = makeLineWalker(body);
             for (const t of tokens) {
                 const raw = t.raw || '';
-                if (!raw || t.type === 'footnotes') continue;
+                if (!raw) continue;
                 const { idx, line } = walk(raw);
                 if (t.type !== 'heading' || t.depth > 4) continue;
                 // 标题里只有 HTML 标签、没有字（比如只放了一个锚点 <a id="x"></a>）：没有可显示的字，不收
@@ -2609,7 +2615,7 @@
             if (currentState !== 'edit') return;
             clearTimeout(editTocTimer);
             // 刚进编辑页、编辑框还没填上这篇的内容（applyChrome 先于填内容）：先清空，别拿上一篇的内容做目录
-            if (!editingId) { tocContent.innerHTML = ''; editTocLinks = []; activeTocLink = null; editTocKey = null; return; }
+            if (!editingId) { clearEditToc(); return; }
             const items = sourceHeadings(editorTextarea.value);
             const key = items.map(i => `${i.depth}\u0001${i.text}`).join('\u0002');
             // 标题的级别和文字都没变（大多数时候是在正文里打字，只是后面标题的位置挪了）：
@@ -2632,7 +2638,14 @@
             items.forEach(item => {
                 const link = document.createElement('a');
                 link.href = '#'; link.className = `toc-link toc-h${item.depth}`; link.textContent = item.text;
-                link.onclick = (e) => { e.preventDefault(); jumpEditTo(item); };
+                link.onclick = (e) => {
+                    e.preventDefault();
+                    // 刚改过内容、250ms 的重做还没到点：位置可能已经挪了，先按现在的内容重算一遍（约 10ms），
+                    // 再去找这条标题；目录因此重做了的话，按文字找回同一条
+                    generateEditTOC(false);
+                    const same = editTocLinks.find(t => t.item === item) || editTocLinks.find(t => t.item.depth === item.depth && t.item.text === item.text);
+                    if (same) jumpEditTo(same.item);
+                };
                 tocContent.appendChild(link);
                 editTocLinks.push({ item, link });
             });
@@ -2740,7 +2753,7 @@
         // 预览渲染的是去掉 YAML front matter 之后的正文（stripFrontMatter），行号是按正文算的；
         // 光标行号却是按整个编辑框算的。原来没扣掉这一段，带 front matter 的文档光标同步
         // 会整体错开 front matter 那么多行（2026-10-06 发现）。
-        function frontMatterLines(value) { // 编辑框开头的 front matter 占了几行（编辑页目录也用）
+        function frontMatterLines(value) { // 编辑框开头的 front matter 占了几行
             const fmLength = value.length - stripFrontMatter(value).length;
             return (value.slice(0, fmLength).match(/\n/g) || []).length;
         }
@@ -2820,8 +2833,8 @@
         //（updateEditTocActive 在目录看不见时直接返回，不会每敲一个字都去数一遍光标前有几行）
         const cursorMoved = () => { cursorPlaced = true; tocPending = null; updateEditTocActive(); };
         // 点过目录后用手指 / 滚轮自己滑了编辑框或预览：也不再对准点的那个标题，免得切「编辑/分屏/预览」时被拽回去。
-        // 只认人的动作（touchstart / wheel），不认 scroll 事件——跳转本身也会触发 scroll
-        [editorTextarea, previewPane].forEach(el => ['touchstart', 'wheel'].forEach(t => el.addEventListener(t, () => { tocPending = null; }, { passive: true })));
+        // 只认人的动作（手指、滚轮、按下鼠标——拖滚动条也是先按下），不认 scroll 事件——跳转本身也会触发 scroll
+        [editorTextarea, previewPane].forEach(el => ['touchstart', 'wheel', 'mousedown'].forEach(t => el.addEventListener(t, () => { tocPending = null; }, { passive: true })));
         editorTextarea.addEventListener('click', () => { cursorMoved(); scrollPreviewToCursor(); });
         editorTextarea.addEventListener('keyup', e => { if (CURSOR_MOVE_KEYS.has(e.key)) { cursorMoved(); scrollPreviewToCursor(); } });
         // 打字时不当场更新目录高亮（每个字都要数一遍光标前有几行）：停顿 250ms 重做目录时一起更新
