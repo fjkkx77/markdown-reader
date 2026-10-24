@@ -673,26 +673,33 @@
             // 必须原地改这个数组：脚注扩展在 walkTokens 里凭「占位 token 在这个数组对象的第 0 位」
             // 认它、再挪到文末。换成新数组，脚注区会渲染在最上面。也绝不往第 0 位前插东西。
             tokens.length = 0;
-            let from = 0, line = 0, lineOffset = 0;
-            const lineAt = (offset) => {
-                for (let i = lineOffset; i < offset; i++) if (src.charCodeAt(i) === 10) line++;
-                lineOffset = offset;
-                return line;
-            };
+            const walk = makeLineWalker(src);
             for (const token of original) {
                 const raw = token.raw || '';
                 if (UNMARKED_TYPES.has(token.type) || !raw) { tokens.push(token); continue; }
-                let idx = src.indexOf(raw, from);
-                if (idx === -1) idx = from;
-                const startLine = lineAt(idx);
+                const { idx, line: startLine } = walk(raw);
                 const endLine = startLine + Math.max(0, raw.replace(/\n+$/, '').split('\n').length - 1);
                 const index = markBlocksOut.length;
                 markBlocksOut.push({ index, type: token.type, startLine, endLine, offset: idx, token });
                 tokens.push({ type: 'html', block: true, pre: false, raw: '', text: `<div class="kb-block-mark" data-block="${index}" data-start-line="${startLine}" data-end-line="${endLine}"></div>\n` });
                 tokens.push(token);
-                from = idx + raw.length;
             }
             return tokens;
+        }
+        // 按文档顺序在源码里找每个顶层 token 的 raw，得出它从第几个字（idx）、第几行（line）开始。
+        // annotateBlocks（编辑预览的行号标记）和编辑页目录共用这一份，两边的行号才不会各算各的。
+        // 必须从上一块的结尾往后找：内容相同的两块（判断题这种文档里很常见）会被一起匹配到最前面那一处。
+        // 找不到（极少见）就当它紧接在上一块后面。
+        function makeLineWalker(src) {
+            let from = 0, line = 0, lineOffset = 0;
+            return (raw) => {
+                let idx = src.indexOf(raw, from);
+                if (idx === -1) idx = from;
+                for (let i = lineOffset; i < idx; i++) if (src.charCodeAt(i) === 10) line++;
+                lineOffset = idx;
+                from = idx + raw.length;
+                return { idx, line };
+            };
         }
 
         marked.use(
@@ -1215,7 +1222,7 @@
                 editorTextarea.scrollTop = 0; previewPane.scrollTop = 0; cursorPlaced = false;
                 setEditTab(lsGet(EDIT_TAB_KEY) === 'split' ? 'split' : 'edit', false);
                 await restoreDraftIfAny();
-                tocPending = null; editTocActiveLine = -1;
+                tocPending = null;
                 if (editTocVisible()) generateEditTOC(true);
                 previewDirty = true;
                 if (previewVisible()) await flushPreview();
@@ -1723,8 +1730,8 @@
 
         const openTocMobile = () => {
             // 编辑页：先收起键盘（目录盖在编辑框上，键盘留着只会挡住下半截目录），再按当前内容现做一份目录
-            if (currentState === 'edit') { editorTextarea.blur(); generateEditTOC(true); }
             showLayer(tocOverlay); tocSidebar.classList.add('mobile-open');
+            if (currentState === 'edit') { editorTextarea.blur(); generateEditTOC(true); }
         };
         const closeTocMobile = () => { if (!tocSidebar.classList.contains('mobile-open')) return; hideLayer(tocOverlay); tocSidebar.classList.remove('mobile-open'); };
         btnFabToc.onclick = openTocMobile;
@@ -2506,13 +2513,15 @@
                 const top = t.h.getBoundingClientRect().top;
                 if (top <= vr.top + 80 || (atBottom && top < vr.bottom)) cur = t; else break;
             }
-            const link = cur ? cur.link : null;
+            setActiveTocLink(cur ? cur.link : null);
+        }
+        // 阅读页、编辑页共用：换高亮的那一条，它滚出目录栏可视范围时把它带回来（只滚目录栏自己）
+        function setActiveTocLink(link) {
             if (link === activeTocLink) return;
             if (activeTocLink) activeTocLink.classList.remove('active');
             activeTocLink = link;
             if (!link) return;
             link.classList.add('active');
-            // 高亮的那条滚出目录栏可视范围时，把它带回来（只滚目录栏自己）
             const sr = tocSidebar.getBoundingClientRect(), lr = link.getBoundingClientRect();
             if (sr.height > 0 && (lr.top < sr.top + 40 || lr.bottom > sr.bottom - 40)) tocSidebar.scrollTop += lr.top - sr.top - sr.height / 3;
         }
@@ -2524,11 +2533,16 @@
         // 只有完整的 marked.parse 跑完才复位——单独 lexer 一次，下一次正式渲染就报错、脚注编号错位（2026-10-24 实测）。
         // 这个实例只带会影响「哪一行算标题」的公式扩展（$$ 块里的 # 不是标题），这两个扩展没有自己的状态，可以共用。
         // 代码块里的 # 不算标题、=== 下划线式标题算，跟真正渲染时一样。
-        // 只认顶层的 1~4 级标题，跟阅读页一致；引用块、列表里面的标题源码里前面带着 > 或缩进，行号对不上，不收。
+        // 跟阅读页目录（取自渲染好的正文）有两处不同，都是有意的：
+        //   ① 只认顶层的 1~4 级标题。引用块、列表里的标题，和直接写成 <h2> 的 HTML，阅读页收、这里不收——
+        //      它们在源码里前面带着 > 或缩进，或者根本不是 markdown 标题，没法照顶层块那样算行号。这种写法很少见。
+        //   ② 标题里的公式显示的是源码（$x^2$ 显示成 x^2），阅读页显示的是公式排出来后的文字。
         // 每条记下它在编辑框里从第几个字开始（offset），点了就把编辑框和预览滚到那里。
-        let tocPending = null;        // 目录里刚点的那条 { offset, bodyLine }，光标一动就清掉
-        let editTocActiveLine = -1;   // 目录高亮按这一行算：光标所在行，或者刚点的标题那一行
-        let editTocKey = '', editTocTimer = null;
+        // 编辑页的目录条目单独放在 editTocLinks，不跟阅读页的 tocLinks 混用：两边每条的内容不一样
+        // （阅读页存的是正文里的标题元素），混用时从编辑页回到阅读页、新内容还没渲染完那一下，阅读页的高亮会读到编辑页的条目报错。
+        let editTocLinks = [];
+        let tocPending = null;        // 目录里刚点的那条 { offset, line, bodyLine }；光标一动、或手动滑动编辑框 / 预览，就清掉
+        let editTocKey = null, editTocTimer = null;
         let entityDecoder = null, tocMarked = null;
         function plainInline(tokens) {
             let s = '';
@@ -2540,31 +2554,30 @@
             }
             return s;
         }
+        // 只还原 &amp; &#39; &#x4e2d; 这类字符实体本身，一个一个单独还原。
+        // 不能把整段文字交给 DOMParser：标题「x<y && y>z」里的 <y && y> 会被当成标签，中间的字就没了。
+        const ENTITY_RE = /&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);/gi;
         function decodeEntities(s) {
             if (!s.includes('&')) return s;
-            // DOMParser 生成的文档是惰性的：不执行脚本、不加载图片，只拿来把 &amp; 这类字符实体还原成字
+            // DOMParser 生成的文档是惰性的：不执行脚本、不加载图片；喂进去的只有一个实体，里面没有 <
             entityDecoder = entityDecoder || new DOMParser();
-            return entityDecoder.parseFromString(`<!doctype html><body>${s}`, 'text/html').body.textContent;
+            return s.replace(ENTITY_RE, m => entityDecoder.parseFromString(`<!doctype html><body>${m}`, 'text/html').body.textContent);
         }
         function sourceHeadings(value) {
             const fmChars = value.length - stripFrontMatter(value).length;
             const body = value.slice(fmChars);
-            const fmLines = (value.slice(0, fmChars).match(/\n/g) || []).length;
+            const fmLines = frontMatterLines(value);
             let tokens;
             try {
                 tocMarked = tocMarked || new marked.Marked({ gfm: true, breaks: true }, { extensions: [mathBlockExtension, mathExtension] });
                 tokens = tocMarked.lexer(body);
             } catch (_) { return []; }
             const out = [];
-            let from = 0, line = 0, lineOffset = 0;
+            const walk = makeLineWalker(body);
             for (const t of tokens) {
                 const raw = t.raw || '';
                 if (!raw || t.type === 'footnotes') continue;
-                let idx = body.indexOf(raw, from);
-                if (idx === -1) idx = from;
-                for (let i = lineOffset; i < idx; i++) if (body.charCodeAt(i) === 10) line++;
-                lineOffset = idx;
-                from = idx + raw.length;
+                const { idx, line } = walk(raw);
                 if (t.type !== 'heading' || t.depth > 4) continue;
                 const text = decodeEntities(plainInline(t.tokens) || t.text || '').trim();
                 if (!text) continue;
@@ -2586,14 +2599,19 @@
             if (currentState !== 'edit') return;
             clearTimeout(editTocTimer);
             // 刚进编辑页、编辑框还没填上这篇的内容（applyChrome 先于填内容）：先清空，别拿上一篇的内容做目录
-            if (!editingId) { tocContent.innerHTML = ''; tocLinks = []; activeTocLink = null; editTocKey = null; return; }
+            if (!editingId) { tocContent.innerHTML = ''; editTocLinks = []; activeTocLink = null; editTocKey = null; return; }
             const items = sourceHeadings(editorTextarea.value);
-            const key = items.map(i => `${i.depth}\u0001${i.offset}\u0001${i.text}`).join('\u0002');
-            // 标题和位置都没变（大多数按键都是在正文里打字）：不重做，目录栏的滚动位置也不动
-            if (!force && key === editTocKey) return;
+            const key = items.map(i => `${i.depth}\u0001${i.text}`).join('\u0002');
+            // 标题的级别和文字都没变（大多数时候是在正文里打字，只是后面标题的位置挪了）：
+            // 只把新位置写回现有的条目，不重做目录，目录栏的滚动位置、鼠标悬停都不动
+            if (!force && key === editTocKey && items.length === editTocLinks.length) {
+                items.forEach((it, i) => Object.assign(editTocLinks[i].item, it));
+                updateEditTocActive();
+                return;
+            }
             editTocKey = key;
             tocContent.innerHTML = '';
-            tocLinks = [];
+            editTocLinks = [];
             activeTocLink = null;
             if (!items.length) {
                 const empty = document.createElement('div');
@@ -2606,22 +2624,17 @@
                 link.href = '#'; link.className = `toc-link toc-h${item.depth}`; link.textContent = item.text;
                 link.onclick = (e) => { e.preventDefault(); jumpEditTo(item); };
                 tocContent.appendChild(link);
-                tocLinks.push({ item, link });
+                editTocLinks.push({ item, link });
             });
             updateEditTocActive();
         }
+        // 高亮光标所在的那一节；刚在目录里点过、光标还没动，高亮点的那一条。还没点过编辑框就不高亮
         function updateEditTocActive() {
-            if (currentState !== 'edit' || !tocLinks.length || !tocLinks[0].item) return;
+            if (!editTocVisible() || !editTocLinks.length) return;
+            const line = tocPending ? tocPending.line : cursorPlaced ? cursorSourceLine() : -1;
             let cur = null;
-            if (editTocActiveLine >= 0) for (const t of tocLinks) { if (t.item.line <= editTocActiveLine) cur = t; else break; }
-            const link = cur ? cur.link : null;
-            if (link === activeTocLink) return;
-            if (activeTocLink) activeTocLink.classList.remove('active');
-            activeTocLink = link;
-            if (!link) return;
-            link.classList.add('active');
-            const sr = tocSidebar.getBoundingClientRect(), lr = link.getBoundingClientRect();
-            if (sr.height > 0 && (lr.top < sr.top + 40 || lr.bottom > sr.bottom - 40)) tocSidebar.scrollTop += lr.top - sr.top - sr.height / 3;
+            if (line >= 0) for (const t of editTocLinks) { if (t.item.line <= line) cur = t; else break; }
+            setActiveTocLink(cur ? cur.link : null);
         }
         // 编辑框里第 offset 个字所在那一行的顶边，离编辑框内容顶部多少像素。
         // 用一个看不见的、同宽同字体的编辑框，只放 offset 之前的字去量 scrollHeight——换行、中英文断行
@@ -2653,10 +2666,11 @@
             ta.scrollTop = Math.max(0, textareaLineTop(ta, offset) - 8);
         }
         function jumpEditTo(item) {
+            if (currentState !== 'edit') return; // 刚离开编辑页、阅读页目录还没换上来的那一下点到的
             const mobile = isMobileWidth();
             if (mobile) closeTocMobile();
-            tocPending = { offset: item.offset, bodyLine: item.bodyLine };
-            editTocActiveLine = item.line; updateEditTocActive();
+            tocPending = { offset: item.offset, line: item.line, bodyLine: item.bodyLine };
+            updateEditTocActive();
             // 电脑上顺手把光标放到标题那一行末尾，点完就能接着写。手机上不动光标：
             // 一 focus 键盘就弹出来，半个屏幕没了，用户只是想看看那一节
             if (!mobile) {
@@ -2714,7 +2728,7 @@
         // 预览渲染的是去掉 YAML front matter 之后的正文（stripFrontMatter），行号是按正文算的；
         // 光标行号却是按整个编辑框算的。原来没扣掉这一段，带 front matter 的文档光标同步
         // 会整体错开 front matter 那么多行（2026-10-06 发现）。
-        function frontMatterLines(value) {
+        function frontMatterLines(value) { // 编辑框开头的 front matter 占了几行（编辑页目录也用）
             const fmLength = value.length - stripFrontMatter(value).length;
             return (value.slice(0, fmLength).match(/\n/g) || []).length;
         }
@@ -2792,7 +2806,11 @@
 
         const CURSOR_MOVE_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
         // 光标一动，就不再对准目录里点的那个标题了（tocPending），改回跟光标走；目录高亮也跟着光标
-        const cursorMoved = () => { cursorPlaced = true; tocPending = null; editTocActiveLine = cursorSourceLine(); updateEditTocActive(); };
+        //（updateEditTocActive 在目录看不见时直接返回，不会每敲一个字都去数一遍光标前有几行）
+        const cursorMoved = () => { cursorPlaced = true; tocPending = null; updateEditTocActive(); };
+        // 点过目录后用手指 / 滚轮自己滑了编辑框或预览：也不再对准点的那个标题，免得切「编辑/分屏/预览」时被拽回去。
+        // 只认人的动作（touchstart / wheel），不认 scroll 事件——跳转本身也会触发 scroll
+        [editorTextarea, previewPane].forEach(el => ['touchstart', 'wheel'].forEach(t => el.addEventListener(t, () => { tocPending = null; }, { passive: true })));
         editorTextarea.addEventListener('click', () => { cursorMoved(); scrollPreviewToCursor(); });
         editorTextarea.addEventListener('keyup', e => { if (CURSOR_MOVE_KEYS.has(e.key)) { cursorMoved(); scrollPreviewToCursor(); } });
         editorTextarea.addEventListener('input', () => { cursorMoved(); scheduleDraftSave(); schedulePreview(false); scheduleEditTOC(); });

@@ -970,7 +970,26 @@ async function caseRun(name, fn) {
         await m.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(450);
         const after = await tocItems(m);
         check('改了内容再打开：删掉的不在、新加的在，顺序对', !after.includes('2 第8章') && after[after.length - 1] === '2 新加的一章', after);
+
+        // 复审：点过目录后自己用手指滑了编辑框，再切分屏，不该被拽回点过的那个标题
+        await m.ev("[...document.querySelectorAll('#toc-content .toc-link')].find(a => a.textContent === '第6章').click()"); await sleep(400);
+        await m.ev("editorTextarea.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [] })); editorTextarea.scrollTop = 0; true");
+        await m.ev("document.getElementById('tab-split').click()"); await sleep(900);
+        check('点目录后手动滑回顶部，切分屏不被拽回第6章', (await m.ev('editorTextarea.scrollTop')) < 50, await m.ev('editorTextarea.scrollTop'));
+        await m.ev("document.getElementById('tab-edit').click()"); await sleep(200);
         check('全程没有脚本报错', m.errors.length === 0, m.errors);
+    });
+
+    await caseRun('编辑页目录：标题里有 < & 这类字符，跟阅读页显示的一样', async () => {
+        const doc = '# 比较 x<y && y>z\n\n## A &amp; B &#x4e2d;\n\n## 用 <b>粗</b> 写的\n\n正文';
+        await reset(m, dbJs([{ id: 'a', title: '符号', content: doc }]));
+        await openFromDrawer(m, '符号'); await sleep(600);
+        const readToc = await tocItems(m);
+        await m.ev("switchState('edit')"); await sleep(600);
+        await m.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(450);
+        const items = await tocItems(m);
+        check('编辑页目录文字 = 阅读页目录文字', J(items) === J(readToc), { items, readToc });
+        await m.ev('closeTocMobile()'); await sleep(350);
     });
 
     await caseRun('编辑页目录（手机）：带 front matter 时跳转不错行', async () => {
@@ -1101,6 +1120,20 @@ async function caseRun(name, fn) {
         await d.send('Input.insertText', { text: '\n\n## 打字加的标题' }); await sleep(700);
         check('打字加标题，停一下目录就有了（不用重开）', (await tocItems(d)).includes('2 打字加的标题'), await tocItems(d));
         check('目录高亮跟着光标到了新标题', (await d.ev("(document.querySelector('#toc-content .toc-link.active') || {}).textContent")) === '打字加的标题');
+
+        // 复审：在开头打字，后面的标题都挪了位置——目录不整个重做（同一批元素），但点了照样跳到对的地方
+        await d.ev("window.__firstLink = document.querySelector('#toc-content .toc-link'); editorTextarea.focus(); editorTextarea.setSelectionRange(0, 0); true");
+        await d.send('Input.insertText', { text: '开头加一段字\n\n' }); await sleep(700);
+        check('在开头打字：目录没整个重做', await d.ev("document.querySelector('#toc-content .toc-link') === window.__firstLink"));
+        await d.ev("[...document.querySelectorAll('#toc-content .toc-link')].find(a => a.textContent === '第7章').click()"); await sleep(500);
+        const r2 = await d.ev("(() => { const v = editorTextarea.value, s = editorTextarea.selectionStart; return v.slice(v.lastIndexOf('\\n', s - 1) + 1, s); })()");
+        check('位置挪过之后点「第7章」，光标还是落在「## 第7章」', r2 === '## 第7章', r2);
+
+        // 复审：从编辑页回阅读页，新内容还没渲染完那一下，阅读页的目录高亮不能读到编辑页的条目报错
+        d.errors.length = 0;
+        await d.ev("(async () => { const p = switchState('read'); window.__stateNow = currentState; try { updateTocActive(); } catch (e) { window.__tocErr = String(e); } await p; })()"); await sleep(800);
+        check('回阅读页的那一下（已是阅读状态、正文还没渲染完）目录高亮不报错', (await d.ev('window.__stateNow')) === 'read' && !(await d.ev('window.__tocErr')) && d.errors.length === 0, [await d.ev('window.__stateNow'), await d.ev('window.__tocErr'), d.errors]);
+        await d.ev("switchState('edit')"); await sleep(800);
 
         await d.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(400);
         check('点顶栏按钮收起目录栏，并记住', await d.ev("document.getElementById('toc-sidebar').classList.contains('collapsed') && localStorage.getItem('mdr-toc-hidden') === '1'"));
