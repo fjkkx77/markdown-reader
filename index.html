@@ -1193,7 +1193,11 @@
             // 草稿只在「人还在编辑页」或「页面被关掉 / 杀掉」时才需要留着，那两种情况都不会走到这里。
             // （选「不保存」后又半路放弃的，人还在编辑页，草稿也就还在。）
             if (prevState === 'edit' && editingId) { clearOwnDraft(editingId); editingId = null; }
-            if (prevState === 'edit') { clearTimeout(previewTimer); previewDirty = false; } // 离开编辑页：还没到点的预览渲染作废
+            if (prevState === 'edit') {
+                clearTimeout(previewTimer); previewDirty = false; // 离开编辑页：还没到点的预览渲染作废
+                // 编辑页的目录也撤掉：阅读页渲染完才换上它自己的目录，这中间别还挂着编辑页的条目
+                clearTimeout(editTocTimer); tocContent.innerHTML = ''; editTocLinks = []; activeTocLink = null; editTocKey = null; tocPending = null;
+            }
             hideResumePill();
             disablePosSave();
             currentState = newState;
@@ -1849,6 +1853,9 @@
             if (!(await confirmAsk('恢复到未修改前？', '编辑框会回到这次进入编辑时的内容。', '恢复', true))) return;
             editorTextarea.value = originalContent;
             clearDraft(currentFile.id);
+            // 整篇换了内容：目录要重做，之前在目录里点过的位置也作废（赋值 value 不会触发 input 事件）
+            tocPending = null;
+            if (editTocVisible()) generateEditTOC(true);
             schedulePreview(true);
         }
         function copyContent(btnRef) {
@@ -2550,7 +2557,9 @@
                 if (t.type === 'html') continue;                  // 行内 HTML 标签本身不算字，标签中间的字是单独的 text
                 if (Array.isArray(t.tokens) && t.tokens.length) s += plainInline(t.tokens);
                 else if (t.type === 'br') s += ' ';
-                else if (typeof t.text === 'string') s += t.text;  // text / codespan / escape / 图片的 alt / 公式源码
+                // 只有普通文字里的 &amp; 要还原成 &；行内代码、反斜杠转义里的是用户要原样显示的字（阅读页也原样显示）
+                else if (t.type === 'text') s += decodeEntities(t.text);
+                else if (typeof t.text === 'string') s += t.text;  // codespan / escape / 图片的 alt / 公式源码
             }
             return s;
         }
@@ -2566,7 +2575,7 @@
         function sourceHeadings(value) {
             const fmChars = value.length - stripFrontMatter(value).length;
             const body = value.slice(fmChars);
-            const fmLines = frontMatterLines(value);
+            const fmLines = (value.slice(0, fmChars).match(/\n/g) || []).length;
             let tokens;
             try {
                 tocMarked = tocMarked || new marked.Marked({ gfm: true, breaks: true }, { extensions: [mathBlockExtension, mathExtension] });
@@ -2579,7 +2588,8 @@
                 if (!raw || t.type === 'footnotes') continue;
                 const { idx, line } = walk(raw);
                 if (t.type !== 'heading' || t.depth > 4) continue;
-                const text = decodeEntities(plainInline(t.tokens) || t.text || '').trim();
+                // 标题里只有 HTML 标签、没有字（比如只放了一个锚点 <a id="x"></a>）：没有可显示的字，不收
+                const text = (Array.isArray(t.tokens) ? plainInline(t.tokens) : t.text || '').trim();
                 if (!text) continue;
                 out.push({ depth: t.depth, text, bodyLine: line, line: line + fmLines, offset: fmChars + idx });
             }
@@ -2604,7 +2614,7 @@
             const key = items.map(i => `${i.depth}\u0001${i.text}`).join('\u0002');
             // 标题的级别和文字都没变（大多数时候是在正文里打字，只是后面标题的位置挪了）：
             // 只把新位置写回现有的条目，不重做目录，目录栏的滚动位置、鼠标悬停都不动
-            if (!force && key === editTocKey && items.length === editTocLinks.length) {
+            if (!force && key === editTocKey) {
                 items.forEach((it, i) => Object.assign(editTocLinks[i].item, it));
                 updateEditTocActive();
                 return;
@@ -2658,7 +2668,9 @@
             // 放进去的字以换行结尾（或者是空的）时，浏览器会多排一个空行：那个空行的顶边就是目标行的顶边
             measureTa.value = ta.value.slice(0, offset);
             const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.6;
-            return measureTa.scrollHeight - parseFloat(cs.paddingBottom) - lh;
+            const top = measureTa.scrollHeight - parseFloat(cs.paddingBottom) - lh;
+            measureTa.value = ''; // 量完就清空，别让整篇文档的第二份副本一直挂在页面里
+            return top;
         }
         function scrollTextareaToOffset(offset) {
             const ta = editorTextarea;
@@ -2737,8 +2749,7 @@
             if (!previewVisible()) return;
             if (tocPending) { scrollPreviewToLine(tocPending.bodyLine); return; }
             if (!cursorPlaced) return;
-            const value = editorTextarea.value;
-            scrollPreviewToLine((value.slice(0, editorTextarea.selectionStart).match(/\n/g) || []).length - frontMatterLines(value));
+            scrollPreviewToLine(cursorSourceLine() - frontMatterLines(editorTextarea.value));
         }
         function scrollPreviewToLine(cursorLine) {
             if (!previewVisible()) return;
@@ -2813,7 +2824,8 @@
         [editorTextarea, previewPane].forEach(el => ['touchstart', 'wheel'].forEach(t => el.addEventListener(t, () => { tocPending = null; }, { passive: true })));
         editorTextarea.addEventListener('click', () => { cursorMoved(); scrollPreviewToCursor(); });
         editorTextarea.addEventListener('keyup', e => { if (CURSOR_MOVE_KEYS.has(e.key)) { cursorMoved(); scrollPreviewToCursor(); } });
-        editorTextarea.addEventListener('input', () => { cursorMoved(); scheduleDraftSave(); schedulePreview(false); scheduleEditTOC(); });
+        // 打字时不当场更新目录高亮（每个字都要数一遍光标前有几行）：停顿 250ms 重做目录时一起更新
+        editorTextarea.addEventListener('input', () => { cursorPlaced = true; tocPending = null; scheduleDraftSave(); schedulePreview(false); scheduleEditTOC(); });
 
         // ================= 快捷键 =================
         // 编辑框里 Tab 缩进 / Shift+Tab 取消缩进（写嵌套列表要用；4 个空格，无序、有序列表都能嵌套）。

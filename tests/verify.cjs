@@ -981,14 +981,17 @@ async function caseRun(name, fn) {
     });
 
     await caseRun('编辑页目录：标题里有 < & 这类字符，跟阅读页显示的一样', async () => {
-        const doc = '# 比较 x<y && y>z\n\n## A &amp; B &#x4e2d;\n\n## 用 <b>粗</b> 写的\n\n正文';
+        // 第二轮复审：行内代码里的 &amp; 原样显示（不还原成 &）；只有一个锚点标签、没有字的标题不显示标签源码
+        const doc = '# 比较 x<y && y>z\n\n## A &amp; B &#x4e2d;\n\n## 用 <b>粗</b> 写的\n\n## 代码 `&amp;` 原样\n\n## <a id="x"></a>\n\n正文';
         await reset(m, dbJs([{ id: 'a', title: '符号', content: doc }]));
         await openFromDrawer(m, '符号'); await sleep(600);
-        const readToc = await tocItems(m);
+        // 阅读页那条没有字的标题会显示成一条空白；编辑页干脆不收——比较时去掉它
+        const readToc = (await tocItems(m)).filter(s => s.trim().length > 1);
         await m.ev("switchState('edit')"); await sleep(600);
         await m.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(450);
         const items = await tocItems(m);
-        check('编辑页目录文字 = 阅读页目录文字', J(items) === J(readToc), { items, readToc });
+        check('编辑页目录文字 = 阅读页目录文字', J(items) === J(readToc) && items.includes('2 代码 &amp; 原样'), { items, readToc });
+        check('没有字的标题不显示成 <a id=…> 这种源码', !items.some(s => s.includes('<a')), items);
         await m.ev('closeTocMobile()'); await sleep(350);
     });
 
@@ -1129,10 +1132,20 @@ async function caseRun(name, fn) {
         const r2 = await d.ev("(() => { const v = editorTextarea.value, s = editorTextarea.selectionStart; return v.slice(v.lastIndexOf('\\n', s - 1) + 1, s); })()");
         check('位置挪过之后点「第7章」，光标还是落在「## 第7章」', r2 === '## 第7章', r2);
 
+        // 第二轮复审：点「重置」整篇换回进来时的内容，目录要跟着换回去
+        await d.ev("document.getElementById('btn-edit-reset').click()");
+        check('重置时弹出确认框', await dlgClick(d, '恢复'));
+        await sleep(500);
+        check('重置后目录里没有刚才打字加的标题', !(await tocItems(d)).includes('2 打字加的标题'), await tocItems(d));
+
         // 复审：从编辑页回阅读页，新内容还没渲染完那一下，阅读页的目录高亮不能读到编辑页的条目报错
         d.errors.length = 0;
-        await d.ev("(async () => { const p = switchState('read'); window.__stateNow = currentState; try { updateTocActive(); } catch (e) { window.__tocErr = String(e); } await p; })()"); await sleep(800);
+        await d.ev("(async () => { const p = switchState('read'); window.__stateNow = currentState; window.__staleLinks = document.querySelectorAll('#toc-content .toc-link').length; try { updateTocActive(); } catch (e) { window.__tocErr = String(e); } await p; })()"); await sleep(800);
         check('回阅读页的那一下（已是阅读状态、正文还没渲染完）目录高亮不报错', (await d.ev('window.__stateNow')) === 'read' && !(await d.ev('window.__tocErr')) && d.errors.length === 0, [await d.ev('window.__stateNow'), await d.ev('window.__tocErr'), d.errors]);
+        // 目录每次停顿要整篇分词一遍：2000 行的文档量一下多久（预览渲染同样大小约 100ms+）
+        const ms = await d.ev("(() => { const L = []; for (let i = 0; i < 400; i++) L.push('## 节' + i, '', '- 列表 $x_' + i + '^2$', '| a | b |', '|---|---|', '| 1 | 2 |', ''); const big = L.join('\\n'); sourceHeadings(big); const t = performance.now(); for (let k = 0; k < 5; k++) sourceHeadings(big); return (performance.now() - t) / 5; })()");
+        check(`目录分词 2800 行用时 ${ms.toFixed(1)}ms（< 30ms）`, ms < 30, ms);
+        check('离开编辑页那一下，目录栏里不再挂着编辑页的条目', (await d.ev('window.__staleLinks')) === 0, await d.ev('window.__staleLinks'));
         await d.ev("switchState('edit')"); await sleep(800);
 
         await d.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(400);
