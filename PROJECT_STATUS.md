@@ -6,7 +6,7 @@
 ## 一、基本事实
 - 线上：https://fjkkx77.github.io/markdown-reader/ ，GitHub Pages 直接发 `main` 分支根目录，**push 到 main 就是上线**，没有构建步骤。
 - 整个应用就是一个 `index.html`（CRLF 行尾，脚本改它时注意）。第三方库全从 CDN 加载、**全部钉死版本**。
-- 测试：`MDR_PROXY=http://127.0.0.1:8800 node tests/verify.cjs`（真实 headless Chrome，手机 390 + 电脑 1280，237 条，2026-10-24）。
+- 测试：`MDR_PROXY=http://127.0.0.1:8800 node tests/verify.cjs`（真实 headless Chrome，手机 390 + 电脑 1280，242 条，2026-10-24）。
   测旧版本（A/B）时加 `MDR_LEGACY=1`：旧版没有 drawerOpen / themeChoice，严格的「页面准备好」判断会一直等不到。
   `node tests/verify.cjs <目录>` 可以测别的目录里的 index.html——改完拿旧版本（`git show <commit>:index.html`）跑一遍做 A/B，
   确认新加的判据在旧版上会变红。`ONLY=正则` 只跑名字匹配的用例。
@@ -66,7 +66,7 @@
    - 没有标题时侧栏不收起，显示「暂无目录」：否则打出第一个 `#` 时编辑框突然变窄、整篇重排。
    - 跟阅读页目录有意不同的两处：只收顶层 1~4 级（引用块、列表里的标题、直接写的 `<h2>` 不收）；标题里的公式显示源码。
    - 编辑框滚到第几行用隐藏的同宽编辑框量 `scrollHeight`（`textareaLineTop`），断行跟真编辑框一致。
-   - 测试「编辑页目录」4 个用例 27 条（旧版红 15 条；审查前那一版红 4 条）。真机待确认：iPhone 上打字时点目录按钮键盘能不能收起。
+   - 测试「编辑页目录」4 个用例 32 条（旧版红 15 条以上；两轮审查修的 8 处在修前版本上各红 4 条）。真机待确认：iPhone 上打字时点目录按钮键盘能不能收起。
 
 ## 三、2026-10-09 整改了什么（对照审查报告）
 - 安全：mermaid 10.9.3→10.9.8、katex 0.16.9→0.16.22（JS/CSS 两处）、dompurify 3.4.10→3.4.16；禁 `<style>`/`<form>`；
