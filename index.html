@@ -1170,7 +1170,7 @@
                     headerUI.btnEditReset.classList.remove('hidden');
                     headerUI.btnEditSave.classList.remove('hidden'); headerUI.btnTheme.classList.remove('hidden');
                 }
-                tocSidebar.classList.add('collapsed');
+                updateTocLayout();
             }
         }
 
@@ -1215,6 +1215,8 @@
                 editorTextarea.scrollTop = 0; previewPane.scrollTop = 0; cursorPlaced = false;
                 setEditTab(lsGet(EDIT_TAB_KEY) === 'split' ? 'split' : 'edit', false);
                 await restoreDraftIfAny();
+                tocPending = null; editTocActiveLine = -1;
+                if (editTocVisible()) generateEditTOC(true);
                 previewDirty = true;
                 if (previewVisible()) await flushPreview();
             }
@@ -1719,7 +1721,11 @@
             }
         }, { passive: true });
 
-        const openTocMobile = () => { showLayer(tocOverlay); tocSidebar.classList.add('mobile-open'); };
+        const openTocMobile = () => {
+            // 编辑页：先收起键盘（目录盖在编辑框上，键盘留着只会挡住下半截目录），再按当前内容现做一份目录
+            if (currentState === 'edit') { editorTextarea.blur(); generateEditTOC(true); }
+            showLayer(tocOverlay); tocSidebar.classList.add('mobile-open');
+        };
         const closeTocMobile = () => { if (!tocSidebar.classList.contains('mobile-open')) return; hideLayer(tocOverlay); tocSidebar.classList.remove('mobile-open'); };
         btnFabToc.onclick = openTocMobile;
         tocOverlay.onclick = closeTocMobile;
@@ -2454,6 +2460,22 @@
         }
 
         function updateTocLayout() {
+            // 编辑页：按钮一直在，侧栏只看「收起」偏好、不看有没有标题——
+            // 不然打出第一个 # 时侧栏突然冒出来，编辑框整个变窄、字全部重排
+            if (currentState === 'edit') {
+                const btn = headerUI.btnTocToggle;
+                btn.classList.remove('hidden');
+                if (isMobileWidth()) {
+                    tocSidebar.classList.add('collapsed');
+                    btn.classList.remove('active'); btn.title = '目录';
+                } else {
+                    tocSidebar.classList.toggle('collapsed', tocHiddenPref);
+                    btn.classList.toggle('active', !tocHiddenPref);
+                    btn.title = tocHiddenPref ? '展开目录' : '收起目录';
+                    if (!tocHiddenPref) generateEditTOC(true);
+                }
+                return;
+            }
             if (currentState !== 'read') return;
             if (isMobileWidth()) {
                 tocSidebar.classList.add('collapsed');
@@ -2466,6 +2488,8 @@
             }
         }
         headerUI.btnTocToggle.onclick = () => {
+            // 手机编辑页没有悬浮目录按钮（底下是放弃/重置/保存那一排），顶栏这个按钮就是打开目录
+            if (currentState === 'edit' && isMobileWidth()) { openTocMobile(); return; }
             tocHiddenPref = !tocHiddenPref;
             lsSet('mdr-toc-hidden', tocHiddenPref ? '1' : '0');
             updateTocLayout();
@@ -2491,6 +2515,158 @@
             // 高亮的那条滚出目录栏可视范围时，把它带回来（只滚目录栏自己）
             const sr = tocSidebar.getBoundingClientRect(), lr = link.getBoundingClientRect();
             if (sr.height > 0 && (lr.top < sr.top + 40 || lr.bottom > sr.bottom - 40)) tocSidebar.scrollTop += lr.top - sr.top - sr.height / 3;
+        }
+
+        // ================= 编辑页的目录 =================
+        // 阅读页的目录取自渲染好的正文；编辑页不行——手机「编辑」标签下预览根本不渲染（P2-6）。
+        // 所以直接从源码分词拿标题：只分词、不产出任何 HTML（XSS 约束见 renderMarkdown）。
+        // 用单独的 Marked 实例，不能用全局的 marked.lexer：脚注扩展把「这篇有脚注」和脚注编号计数器存在扩展自己身上，
+        // 只有完整的 marked.parse 跑完才复位——单独 lexer 一次，下一次正式渲染就报错、脚注编号错位（2026-10-24 实测）。
+        // 这个实例只带会影响「哪一行算标题」的公式扩展（$$ 块里的 # 不是标题），这两个扩展没有自己的状态，可以共用。
+        // 代码块里的 # 不算标题、=== 下划线式标题算，跟真正渲染时一样。
+        // 只认顶层的 1~4 级标题，跟阅读页一致；引用块、列表里面的标题源码里前面带着 > 或缩进，行号对不上，不收。
+        // 每条记下它在编辑框里从第几个字开始（offset），点了就把编辑框和预览滚到那里。
+        let tocPending = null;        // 目录里刚点的那条 { offset, bodyLine }，光标一动就清掉
+        let editTocActiveLine = -1;   // 目录高亮按这一行算：光标所在行，或者刚点的标题那一行
+        let editTocKey = '', editTocTimer = null;
+        let entityDecoder = null, tocMarked = null;
+        function plainInline(tokens) {
+            let s = '';
+            for (const t of tokens || []) {
+                if (t.type === 'html') continue;                  // 行内 HTML 标签本身不算字，标签中间的字是单独的 text
+                if (Array.isArray(t.tokens) && t.tokens.length) s += plainInline(t.tokens);
+                else if (t.type === 'br') s += ' ';
+                else if (typeof t.text === 'string') s += t.text;  // text / codespan / escape / 图片的 alt / 公式源码
+            }
+            return s;
+        }
+        function decodeEntities(s) {
+            if (!s.includes('&')) return s;
+            // DOMParser 生成的文档是惰性的：不执行脚本、不加载图片，只拿来把 &amp; 这类字符实体还原成字
+            entityDecoder = entityDecoder || new DOMParser();
+            return entityDecoder.parseFromString(`<!doctype html><body>${s}`, 'text/html').body.textContent;
+        }
+        function sourceHeadings(value) {
+            const fmChars = value.length - stripFrontMatter(value).length;
+            const body = value.slice(fmChars);
+            const fmLines = (value.slice(0, fmChars).match(/\n/g) || []).length;
+            let tokens;
+            try {
+                tocMarked = tocMarked || new marked.Marked({ gfm: true, breaks: true }, { extensions: [mathBlockExtension, mathExtension] });
+                tokens = tocMarked.lexer(body);
+            } catch (_) { return []; }
+            const out = [];
+            let from = 0, line = 0, lineOffset = 0;
+            for (const t of tokens) {
+                const raw = t.raw || '';
+                if (!raw || t.type === 'footnotes') continue;
+                let idx = body.indexOf(raw, from);
+                if (idx === -1) idx = from;
+                for (let i = lineOffset; i < idx; i++) if (body.charCodeAt(i) === 10) line++;
+                lineOffset = idx;
+                from = idx + raw.length;
+                if (t.type !== 'heading' || t.depth > 4) continue;
+                const text = decodeEntities(plainInline(t.tokens) || t.text || '').trim();
+                if (!text) continue;
+                out.push({ depth: t.depth, text, bodyLine: line, line: line + fmLines, offset: fmChars + idx });
+            }
+            return out;
+        }
+        function cursorSourceLine() {
+            return (editorTextarea.value.slice(0, editorTextarea.selectionStart).match(/\n/g) || []).length;
+        }
+        const editTocVisible = () => currentState === 'edit' && (isMobileWidth() ? tocSidebar.classList.contains('mobile-open') : !tocHiddenPref);
+        // 打字时：停顿 250ms 再重做目录，而且只在目录看得见时做（手机上目录是打开时现做的）
+        function scheduleEditTOC() {
+            clearTimeout(editTocTimer);
+            if (!editTocVisible()) return;
+            editTocTimer = setTimeout(() => generateEditTOC(false), 250);
+        }
+        function generateEditTOC(force) {
+            if (currentState !== 'edit') return;
+            clearTimeout(editTocTimer);
+            // 刚进编辑页、编辑框还没填上这篇的内容（applyChrome 先于填内容）：先清空，别拿上一篇的内容做目录
+            if (!editingId) { tocContent.innerHTML = ''; tocLinks = []; activeTocLink = null; editTocKey = null; return; }
+            const items = sourceHeadings(editorTextarea.value);
+            const key = items.map(i => `${i.depth}\u0001${i.offset}\u0001${i.text}`).join('\u0002');
+            // 标题和位置都没变（大多数按键都是在正文里打字）：不重做，目录栏的滚动位置也不动
+            if (!force && key === editTocKey) return;
+            editTocKey = key;
+            tocContent.innerHTML = '';
+            tocLinks = [];
+            activeTocLink = null;
+            if (!items.length) {
+                const empty = document.createElement('div');
+                empty.className = 'toc-empty';
+                empty.textContent = '暂无目录（用 # 开头写标题）';
+                tocContent.appendChild(empty);
+            }
+            items.forEach(item => {
+                const link = document.createElement('a');
+                link.href = '#'; link.className = `toc-link toc-h${item.depth}`; link.textContent = item.text;
+                link.onclick = (e) => { e.preventDefault(); jumpEditTo(item); };
+                tocContent.appendChild(link);
+                tocLinks.push({ item, link });
+            });
+            updateEditTocActive();
+        }
+        function updateEditTocActive() {
+            if (currentState !== 'edit' || !tocLinks.length || !tocLinks[0].item) return;
+            let cur = null;
+            if (editTocActiveLine >= 0) for (const t of tocLinks) { if (t.item.line <= editTocActiveLine) cur = t; else break; }
+            const link = cur ? cur.link : null;
+            if (link === activeTocLink) return;
+            if (activeTocLink) activeTocLink.classList.remove('active');
+            activeTocLink = link;
+            if (!link) return;
+            link.classList.add('active');
+            const sr = tocSidebar.getBoundingClientRect(), lr = link.getBoundingClientRect();
+            if (sr.height > 0 && (lr.top < sr.top + 40 || lr.bottom > sr.bottom - 40)) tocSidebar.scrollTop += lr.top - sr.top - sr.height / 3;
+        }
+        // 编辑框里第 offset 个字所在那一行的顶边，离编辑框内容顶部多少像素。
+        // 用一个看不见的、同宽同字体的编辑框，只放 offset 之前的字去量 scrollHeight——换行、中英文断行
+        // 都是浏览器自己排的，跟真编辑框一模一样，不用自己数「一行能放几个字」。
+        let measureTa = null;
+        const MEASURE_PROPS = ['boxSizing', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'wordSpacing',
+            'textIndent', 'tabSize', 'textTransform', 'whiteSpace', 'wordBreak', 'overflowWrap',
+            'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle'];
+        function textareaLineTop(ta, offset) {
+            if (!measureTa) {
+                measureTa = document.createElement('textarea');
+                measureTa.setAttribute('aria-hidden', 'true'); measureTa.tabIndex = -1;
+                measureTa.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;height:0;min-height:0;resize:none;';
+                document.body.appendChild(measureTa);
+            }
+            const cs = getComputedStyle(ta);
+            MEASURE_PROPS.forEach(p => { measureTa.style[p] = cs[p]; });
+            // 有没有竖滚动条会改变一行能放多宽：跟真编辑框保持一致
+            measureTa.style.overflowY = ta.scrollHeight > ta.clientHeight ? 'scroll' : 'hidden';
+            measureTa.style.width = ta.offsetWidth + 'px';
+            // 放进去的字以换行结尾（或者是空的）时，浏览器会多排一个空行：那个空行的顶边就是目标行的顶边
+            measureTa.value = ta.value.slice(0, offset);
+            const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.6;
+            return measureTa.scrollHeight - parseFloat(cs.paddingBottom) - lh;
+        }
+        function scrollTextareaToOffset(offset) {
+            const ta = editorTextarea;
+            if (!ta.offsetParent) return; // 编辑框藏着（手机「预览」标签）：量不了，等切回来时 setEditTab 再滚
+            ta.scrollTop = Math.max(0, textareaLineTop(ta, offset) - 8);
+        }
+        function jumpEditTo(item) {
+            const mobile = isMobileWidth();
+            if (mobile) closeTocMobile();
+            tocPending = { offset: item.offset, bodyLine: item.bodyLine };
+            editTocActiveLine = item.line; updateEditTocActive();
+            // 电脑上顺手把光标放到标题那一行末尾，点完就能接着写。手机上不动光标：
+            // 一 focus 键盘就弹出来，半个屏幕没了，用户只是想看看那一节
+            if (!mobile) {
+                const ta = editorTextarea, nl = ta.value.indexOf('\n', item.offset), end = nl === -1 ? ta.value.length : nl;
+                ta.focus({ preventScroll: true });
+                ta.setSelectionRange(end, end);
+                cursorPlaced = true;
+            }
+            scrollTextareaToOffset(item.offset);
+            if (previewVisible()) { if (previewDirty) flushPreview(); else scrollPreviewToCursor(); }
         }
 
         let tocRaf = 0;
@@ -2535,15 +2711,23 @@
         // 刚进编辑页、还没点过编辑框也没打过字时不跟光标：浏览器给编辑框填内容后光标默认在最末尾，
         // 跟着它滚的话就成了「编辑框在开头、预览在文末」（电脑并排和手机分屏一进来就对不上，2026-10-10 发现）。
         let cursorPlaced = false;
-        function scrollPreviewToCursor() {
-            if (!previewVisible() || !cursorPlaced) return;
-            const value = editorTextarea.value;
-            // 预览渲染的是去掉 YAML front matter 之后的正文（stripFrontMatter），行号是按正文算的；
-            // 光标行号却是按整个编辑框算的。原来没扣掉这一段，带 front matter 的文档光标同步
-            // 会整体错开 front matter 那么多行（2026-10-06 发现）。
+        // 预览渲染的是去掉 YAML front matter 之后的正文（stripFrontMatter），行号是按正文算的；
+        // 光标行号却是按整个编辑框算的。原来没扣掉这一段，带 front matter 的文档光标同步
+        // 会整体错开 front matter 那么多行（2026-10-06 发现）。
+        function frontMatterLines(value) {
             const fmLength = value.length - stripFrontMatter(value).length;
-            const fmLines = (value.slice(0, fmLength).match(/\n/g) || []).length;
-            const cursorLine = (value.slice(0, editorTextarea.selectionStart).match(/\n/g) || []).length - fmLines;
+            return (value.slice(0, fmLength).match(/\n/g) || []).length;
+        }
+        // 预览该对准哪一行：刚在目录里点过、之后光标还没动过，对准点的那个标题（tocPending）；否则对准光标
+        function scrollPreviewToCursor() {
+            if (!previewVisible()) return;
+            if (tocPending) { scrollPreviewToLine(tocPending.bodyLine); return; }
+            if (!cursorPlaced) return;
+            const value = editorTextarea.value;
+            scrollPreviewToLine((value.slice(0, editorTextarea.selectionStart).match(/\n/g) || []).length - frontMatterLines(value));
+        }
+        function scrollPreviewToLine(cursorLine) {
+            if (!previewVisible()) return;
             const hit = locatePreviewLine(editorPreview, cursorLine);
             if (!hit) return;
             // 顶部对齐（不是 scrollIntoView center）：用户明确反馈"光标那一行在右边应该定位到最上面"，
@@ -2596,6 +2780,8 @@
             tabEditBtn.classList.toggle('on', tab === 'edit'); tabEditBtn.setAttribute('aria-selected', tab === 'edit');
             tabPreviewBtn.classList.toggle('on', tab === 'preview'); tabPreviewBtn.setAttribute('aria-selected', tab === 'preview');
             if (!sync) return;
+            // 在预览里点了目录、再切回编辑框：编辑框刚才是藏着的、没法滚，现在补上
+            if (tocPending && tab !== 'preview') scrollTextareaToOffset(tocPending.offset);
             // 切到预览：有没渲染的改动先渲染，然后定位到光标所在的那一块
             if (tab !== 'edit') { if (previewDirty) flushPreview(); else scrollPreviewToCursor(); }
         }
@@ -2605,9 +2791,11 @@
         tabPreviewBtn.onclick = () => pickEditTab('preview');
 
         const CURSOR_MOVE_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
-        editorTextarea.addEventListener('click', () => { cursorPlaced = true; scrollPreviewToCursor(); });
-        editorTextarea.addEventListener('keyup', e => { if (CURSOR_MOVE_KEYS.has(e.key)) { cursorPlaced = true; scrollPreviewToCursor(); } });
-        editorTextarea.addEventListener('input', () => { cursorPlaced = true; scheduleDraftSave(); schedulePreview(false); });
+        // 光标一动，就不再对准目录里点的那个标题了（tocPending），改回跟光标走；目录高亮也跟着光标
+        const cursorMoved = () => { cursorPlaced = true; tocPending = null; editTocActiveLine = cursorSourceLine(); updateEditTocActive(); };
+        editorTextarea.addEventListener('click', () => { cursorMoved(); scrollPreviewToCursor(); });
+        editorTextarea.addEventListener('keyup', e => { if (CURSOR_MOVE_KEYS.has(e.key)) { cursorMoved(); scrollPreviewToCursor(); } });
+        editorTextarea.addEventListener('input', () => { cursorMoved(); scheduleDraftSave(); schedulePreview(false); scheduleEditTOC(); });
 
         // ================= 快捷键 =================
         // 编辑框里 Tab 缩进 / Shift+Tab 取消缩进（写嵌套列表要用；4 个空格，无序、有序列表都能嵌套）。
