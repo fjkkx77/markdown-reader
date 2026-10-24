@@ -921,6 +921,72 @@ async function caseRun(name, fn) {
         }
     });
 
+    // 编辑页目录（2026-10-24 新加）：手机上顶栏按钮打开、点了跳编辑框 / 预览、内容改了目录跟着变
+    const TOC_DOC = (() => {
+        const L = ['# 总标题', ''];
+        for (let i = 1; i <= 8; i++) {
+            L.push(`## 第${i}章`, '');
+            for (let p = 0; p < 6; p++) L.push(`第${i}章正文第${p + 1}段，这一段写得比较长，好让它在窄屏上自动换行成好几行，检验跳转后编辑框停的位置准不准。`, '');
+            if (i === 2) L.push('```python', '# 代码块里的注释不是标题', '```', '', '$$', '', 'a', '# 公式块里的也不是', '', '$$', '');
+            if (i === 3) L.push('### 3.1 带 **粗体** 和 `代码` 的标题', '', '#### 四级 &amp; 实体', '', '##### 五级不收', '');
+            if (i === 5) L.push('脚注引用[^1]。', '', '[^1]: 脚注内容。', '');
+        }
+        return L.join('\n');
+    })();
+    const tocItems = c => c.ev("[...document.querySelectorAll('#toc-content .toc-link')].map(a => a.className.match(/toc-h(\\d)/)[1] + ' ' + a.textContent)");
+    // 编辑框里第 offset 个字那一行的顶边，用 div 镜像另算一遍（跟页面里用编辑框量的方法不同，互相印证）
+    const MIRROR_TOP = `((offset) => { const ta = editorTextarea, cs = getComputedStyle(ta), d = document.createElement('div');
+        ['fontFamily','fontSize','lineHeight','letterSpacing','paddingTop','paddingRight','paddingBottom','paddingLeft','wordBreak','overflowWrap'].forEach(p => d.style[p] = cs[p]);
+        d.style.cssText += ';position:absolute;visibility:hidden;white-space:pre-wrap;box-sizing:border-box;width:' + ta.clientWidth + 'px';
+        d.textContent = ta.value.slice(0, offset); const s = document.createElement('span'); s.textContent = 'x'; d.appendChild(s);
+        document.body.appendChild(d); const top = s.offsetTop; d.remove(); return top; })`;
+
+    await caseRun('编辑页目录（手机）：顶栏按钮打开、点了跳过去、改了内容目录跟着变', async () => {
+        await reset(m, dbJs([{ id: 'a', title: '目录', content: TOC_DOC }]));
+        await openFromDrawer(m, '目录'); await sleep(800);
+        const readToc = await tocItems(m);
+        await m.ev("switchState('edit')"); await sleep(800);
+        check('编辑页顶栏有目录按钮', await m.ev("document.getElementById('btn-toc-toggle').getClientRects().length > 0"));
+        await m.ev("editorTextarea.focus(); true");
+        await m.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(450);
+        check('点了从左边滑出目录', await m.ev("document.getElementById('toc-sidebar').classList.contains('mobile-open')"));
+        check('打开目录时收起键盘（编辑框失去焦点）', await m.ev('document.activeElement !== editorTextarea'));
+        const items = await tocItems(m);
+        check('跟阅读页的目录一模一样（代码块、公式块里的 # 不算，五级不收）', J(items) === J(readToc) && items.length === 11, { items, readToc });
+        check('标题里的粗体、代码、&amp; 显示成纯文字', items.includes('3 3.1 带 粗体 和 代码 的标题') && items.includes('4 四级 & 实体'), items);
+
+        await m.ev("[...document.querySelectorAll('#toc-content .toc-link')].find(a => a.textContent === '第6章').click()"); await sleep(500);
+        const r = await m.ev(`(() => { const off = editorTextarea.value.indexOf('## 第6章'); return { open: document.getElementById('toc-sidebar').classList.contains('mobile-open'), focused: document.activeElement === editorTextarea, st: editorTextarea.scrollTop, top: ${MIRROR_TOP}(off) }; })()`);
+        check('点了目录收起、不弹键盘', !r.open && !r.focused, r);
+        check('编辑框滚到「第6章」那一行（行顶离可视区顶 0~16px）', r.top - r.st >= 0 && r.top - r.st <= 16, r);
+
+        await m.ev("document.getElementById('tab-preview').click()"); await sleep(1200);
+        const pv = await m.ev("(() => { const p = document.querySelector('.preview-pane').getBoundingClientRect(); const h = [...document.querySelectorAll('#editor-preview h2')].find(h => h.textContent === '第6章'); return Math.round(h.getBoundingClientRect().top - p.top); })()");
+        check('切到预览，对准的也是「第6章」', pv >= 0 && pv < 40, pv);
+        check('脚注照常渲染、编号从 1 开始（目录用的分词没弄乱脚注扩展）', await m.ev("(() => { const a = document.querySelector('#editor-preview sup a'); return !!a && a.textContent === '1' && !!document.querySelector('#editor-preview section.footnotes li'); })()"));
+
+        // 改内容：删掉第 8 章、加一个新标题，再打开目录
+        await m.ev("document.getElementById('tab-edit').click(); editorTextarea.value = editorTextarea.value.replace('## 第8章', '第8章（不再是标题）') + '\\n\\n## 新加的一章\\n'; editorTextarea.dispatchEvent(new Event('input')); true");
+        await m.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(450);
+        const after = await tocItems(m);
+        check('改了内容再打开：删掉的不在、新加的在，顺序对', !after.includes('2 第8章') && after[after.length - 1] === '2 新加的一章', after);
+        check('全程没有脚本报错', m.errors.length === 0, m.errors);
+    });
+
+    await caseRun('编辑页目录（手机）：带 front matter 时跳转不错行', async () => {
+        const doc = '---\ntitle: x\ntags: [a, b]\n---\n# 开头\n\n' + Array.from({ length: 40 }, (_, i) => `## 节${i}\n\n正文 ${i}\n`).join('\n');
+        await reset(m, dbJs([{ id: 'a', title: 'fm', content: doc }]));
+        await openFromDrawer(m, 'fm'); await sleep(600);
+        await m.ev("switchState('edit')"); await sleep(600);
+        await m.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(450);
+        await m.ev("[...document.querySelectorAll('#toc-content .toc-link')].find(a => a.textContent === '节30').click()"); await sleep(400);
+        const r = await m.ev(`(() => { const off = editorTextarea.value.indexOf('## 节30'); return { st: editorTextarea.scrollTop, top: ${MIRROR_TOP}(off) }; })()`);
+        check('编辑框停在「节30」', r.top - r.st >= 0 && r.top - r.st <= 16, r);
+        await m.ev("document.getElementById('tab-split').click()"); await sleep(1200);
+        const pv = await m.ev("(() => { const p = document.querySelector('.preview-pane').getBoundingClientRect(); const h = [...document.querySelectorAll('#editor-preview h2')].find(h => h.textContent === '节30'); return Math.round(h.getBoundingClientRect().top - p.top); })()");
+        check('分屏下预览也对准「节30」（扣掉了 front matter 的行数）', pv >= 0 && pv < 40, pv);
+    });
+
     m.close();
 
     // ---------------- 电脑 1280 ----------------
@@ -1014,6 +1080,36 @@ async function caseRun(name, fn) {
         await sleep(300);
         const r = await d.ev("(() => { const p = document.querySelector('.preview-pane').getBoundingClientRect(); const li = [...document.querySelectorAll('#editor-preview li')].find(l => l.textContent.startsWith('第30题')); return { rel: Math.round(li.getBoundingClientRect().top - p.top), hl: li.classList.contains('sync-highlight') }; })()");
         check('第 30 题顶到预览上方并闪一下', r.rel >= 0 && r.rel < 40 && r.hl, r);
+    });
+
+    await caseRun('编辑页目录（电脑）：侧栏常驻、打字时跟着变、点了光标放到标题行、可收起', async () => {
+        await reset(d, dbJs([{ id: 'a', title: '目录', content: TOC_DOC }]));
+        await openFromDrawer(d, '目录'); await sleep(800);
+        await d.ev("switchState('edit')"); await sleep(1000);
+        check('编辑页左边有目录栏', await d.ev("!document.getElementById('toc-sidebar').classList.contains('collapsed') && document.getElementById('toc-sidebar').getBoundingClientRect().width > 200"));
+        check('目录 11 条', (await tocItems(d)).length === 11, await tocItems(d));
+
+        await d.ev("[...document.querySelectorAll('#toc-content .toc-link')].find(a => a.textContent === '第5章').click()"); await sleep(600);
+        const r = await d.ev(`(() => { const v = editorTextarea.value, off = v.indexOf('## 第5章'); const p = document.querySelector('.preview-pane').getBoundingClientRect();
+            const h = [...document.querySelectorAll('#editor-preview h2')].find(h => h.textContent === '第5章');
+            return { focused: document.activeElement === editorTextarea, caretLine: v.slice(v.lastIndexOf('\\n', editorTextarea.selectionStart - 1) + 1, editorTextarea.selectionStart),
+                     st: editorTextarea.scrollTop, top: ${MIRROR_TOP}(off), pv: Math.round(h.getBoundingClientRect().top - p.top),
+                     active: (document.querySelector('#toc-content .toc-link.active') || {}).textContent }; })()`);
+        check('光标放在「## 第5章」行末、编辑框有焦点', r.focused && r.caretLine === '## 第5章', r);
+        check('编辑框和预览都对准第5章，目录高亮第5章', r.top - r.st >= 0 && r.top - r.st <= 16 && r.pv >= 0 && r.pv < 40 && r.active === '第5章', r);
+
+        await d.send('Input.insertText', { text: '\n\n## 打字加的标题' }); await sleep(700);
+        check('打字加标题，停一下目录就有了（不用重开）', (await tocItems(d)).includes('2 打字加的标题'), await tocItems(d));
+        check('目录高亮跟着光标到了新标题', (await d.ev("(document.querySelector('#toc-content .toc-link.active') || {}).textContent")) === '打字加的标题');
+
+        await d.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(400);
+        check('点顶栏按钮收起目录栏，并记住', await d.ev("document.getElementById('toc-sidebar').classList.contains('collapsed') && localStorage.getItem('mdr-toc-hidden') === '1'"));
+        await d.ev("document.getElementById('btn-toc-toggle').click()"); await sleep(400);
+
+        await d.ev("editorTextarea.value = '没有标题的正文'; editorTextarea.dispatchEvent(new Event('input')); true"); await sleep(700);
+        const empty = await d.ev("({ open: !document.getElementById('toc-sidebar').classList.contains('collapsed'), text: document.getElementById('toc-content').textContent })");
+        check('删光标题：目录栏不突然消失（编辑框不跟着变宽重排），显示暂无目录', empty.open && empty.text.includes('暂无目录'), empty);
+        check('全程没有脚本报错', d.errors.length === 0, d.errors);
     });
 
     d.close();
