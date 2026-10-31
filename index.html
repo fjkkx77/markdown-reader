@@ -636,7 +636,6 @@
             if (!m || /\$\$/.test(m[1]) || !m[1].trim()) return null;
             return m;
         };
-        const BLANK_AFTER = /\n[ \t]*\n/y;   // 粘连匹配：只看 lastIndex 那一处，不往后扫
         const mathBlockExtension = {
             name: 'mathBlock',
             level: 'block',
@@ -651,31 +650,54 @@
             // 「$$ 后跟空白行」，不能只看最后一行（第二版就是只看最后一行，审查查出 $$ 后面跟 tab 空白行的公式不再识别）。
             // 不在顶层（列表项里面）时 marked 根本不认段落、用不上返回值，直接 -1。
             // 第一版只找「第一个空行」，全文没有空行的文档又会一直扫到文末（tests/bigdoc.cjs 的 noblank 量出来卡 400 ms）。
+            //
+            // 2026-10-31 第三版：逐行往下走，碰到「通过判据的 $$ 开头」或者「段落结束」任一个就停。
+            // 第二版先用段落正则量出整段多长再找；可 marked 15 不把带 tab 的空白行当空行，那种文档一段能有几 MB，
+            // 每个 $$ 处截一次、下一次又从头量到段落末尾，还是平方级（第二轮审查查出）。现在每次的代价是「走到下一个停点」的距离。
+            // 判据跟 3fd2505 版一字不差（tests/bigdoc.cjs 有新旧写法的随机对比，池子里带 tab 空白行）：
+            //   · 候选：一行只有 $$（前后可有空白），下一行只有空白、而且下一行后面还有换行；
+            //   · 往前数到上一个「空白行」为止有几个 $$，奇数个说明它是在给前面的公式收尾，跳过；
+            //   · matchMathBlock 配得上才算。
+            // 「这一行还在不在段落里」用 marked 自己的段落正则判：拿「x + 换行 + 这一行和后面两行」去配，配得到这一行就是续行
+            // （段落正则的打断条件最多往后看两行：表格要看表头和分隔线）。
             start(src) {
                 if (!this.lexer.state.top) return -1;
-                // marked 传进来的是去掉第一个字符的 src：要是那一行本来只有一个字，开头就是换行，段落正则从下一个字量起
-                const skip = src.charCodeAt(0) === 10 ? 1 : 0;
-                const para = this.lexer.tokenizer.rules.block.paragraph.exec(skip ? src.slice(1) : src);
-                if (!para) return -1;
-                let end = skip + para[0].length;
-                BLANK_AFTER.lastIndex = end;
-                if (BLANK_AFTER.test(src)) end = BLANK_AFTER.lastIndex;
-                const win = src.slice(0, end);
-                // 以下是 3fd2505 版的找法原文，只是在 win 里找
-                const re = /(?:^|\n)[ \t]*\$\$[ \t]*\n[ \t]*\n/g;
-                let m;
-                while ((m = re.exec(win))) {
-                    const at = m.index + m[0].indexOf('$$');
-                    re.lastIndex = m.index + 1;
-                    // 这一段（上一个空行之后）里它前面有几个 $$：奇数个说明它是在给前面的公式收尾
-                    const parts = win.slice(0, at).split(/\n[ \t]*\n/);
-                    let n = (parts[parts.length - 1].match(/\$\$/g) || []).length;
-                    // marked 调 start() 时传的是去掉第一个字符的 src：这一段开头的「$$」只剩一个「$」，补上
-                    if (parts.length === 1 && /^\$(?!\$)/.test(src)) n++;
-                    if (n % 2 === 1) continue;
-                    if (matchMathBlock(src.slice(at))) return at;
+                const PARA = this.lexer.tokenizer.rules.block.paragraph;
+                const lineEnd = (p) => { const e = src.indexOf('\n', p); return e === -1 ? src.length : e; };
+                // marked 传进来的是去掉第一个字符的 src：要是那一行本来只有一个字，开头就是换行，段落从下一行算起
+                let ls = src.charCodeAt(0) === 10 ? 1 : 0;
+                let le = lineEnd(ls);
+                if (le === ls) return -1;                         // 段落第一行是空的：段落正则配不上，原来也是 -1
+                const DD = /^[ \t]*\$\$[ \t]*$/, WS = /^[ \t]*$/;
+                // n：从上一个空白行之后到这一行之前有几个 $$。sawSep：前面出现过空白行没有（3fd2505 版的 parts.length > 1）
+                let n = 0, sawSep = false;
+                for (;;) {
+                    const line = src.slice(ls, le);
+                    const hasNext = le < src.length;
+                    const ns = le + 1, ne = hasNext ? lineEnd(ns) : le;
+                    // ① 这一行是不是通过判据的公式开头
+                    if (hasNext && ne < src.length && DD.test(line) && WS.test(src.slice(ns, ne))) {
+                        let k = n;
+                        if (!sawSep && /^\$(?!\$)/.test(src)) k++;     // 这一段开头的「$$」被 marked 截掉了一个 $，补上
+                        const at = ls + line.indexOf('$$');
+                        if (k % 2 === 0 && matchMathBlock(src.slice(at))) return at;
+                    }
+                    // 这一行的 $$ 计入；空白行（前面有换行、后面也有换行）把计数清零
+                    if (ls > 0 && hasNext && WS.test(line)) { n = 0; sawSep = true; }
+                    else { const c = line.match(/\$\$/g); if (c) n += c.length; }
+                    // ② 下一行还在不在段落里
+                    if (!hasNext) return -1;
+                    let probeEnd = ne;
+                    for (let t = 0; t < 2 && probeEnd < src.length; t++) probeEnd = lineEnd(probeEnd + 1);
+                    if (probeEnd < src.length) probeEnd++;
+                    const m = PARA.exec('x\n' + src.slice(ns, probeEnd));
+                    if (!m || m[0].length < 2 + (ne - ns)) {
+                        // 段落到这一行为止。段落结束后紧跟的那一行（空白行、或打断段落的行）不会是候选：
+                        // 候选的下一行必须是空白行，而空白行……正是在上面 ① 里随前一行一起看过了
+                        return -1;
+                    }
+                    ls = ns; le = ne;
                 }
-                return -1;
             },
             tokenizer(src) {
                 const match = matchMathBlock(src);
@@ -1281,6 +1303,7 @@
                 // 换文档先回到顶部、再渲染：大文档是分块边渲染边往下长的（renderChunked），
                 // 人可能在后面几块还没出来时就已经往下读了，渲染完再回顶部会把人拽回去。
                 const backToEditSpot = sameDoc && prevState === 'edit';
+                const renderStartedAt = performance.now();
                 if (!backToEditSpot) vRead.scrollTop = 0;
                 // 渲染之前先猜这篇有没有目录，把电脑上的目录栏先开 / 关到位（见 guessHasToc）；旧目录先撤掉，免得点到上一篇的标题
                 tocContent.innerHTML = ''; tocLinks = [];
@@ -1294,8 +1317,9 @@
                 updateTocActive();
                 enablePosSaveSoon();
                 // 分块渲染时人可以边出边读，那几秒里滚动不记位置（内容还没长全，记下的比例不准）。
-                // 渲染完人已经不在起点了，就当这次滚过：离开时照常记下读到哪（审查查出原来这一段读的会丢）
-                if (vRead.scrollTop !== (backToEditSpot ? lastReadScroll : 0)) posDirty = true;
+                // 渲染期间人自己滚过，就当这次滚过：离开时照常记下读到哪（第一轮审查查出原来这一段读的会丢）。
+                // 看的是「有没有滚动输入」，不拿 scrollTop 跟预期值比——夹取、小数像素都会让没滚也算滚了（第二轮审查）
+                if (userScrolledReadSince(renderStartedAt)) posDirty = true;
             } else if (newState === 'edit') {
                 editingId = currentFile.id;
                 originalContent = currentFile.content;
@@ -2316,9 +2340,12 @@
                 disablePosSave();
                 // 原地换内容（inPlace）：换上新内容那一刻的滚动位置保持不动（renderMarkdown 里处理）；
                 // 大文档先在页面外分块渲染好、再一次换上，不会整段卡住
+                const renderStartedAt = performance.now();
                 renderMarkdown(f.content, readerContent, { inPlace: { pane: vRead } }).then(ok => {
                     if (!ok || currentState !== 'read') return;
                     generateTOC(); updateTocActive(); renderDraftBar(); enablePosSaveSoon();
+                    // 页面外渲染那几秒里人还在旧内容上滑：照常记下读到哪（第二轮审查查出这条路径漏了）
+                    if (userScrolledReadSince(renderStartedAt)) posDirty = true;
                 });
                 if (!fromRestore) notify('已同步另一个页面的修改');
             } else if (currentState === 'read') {
@@ -2359,7 +2386,8 @@
             if (chunks && !opts.inPlace) return renderChunked(chunks, target, stale, opts.restore);
             if (chunks) {
                 // opts.inPlace：原地换掉正在看的这篇（另一个标签页改了它）。先分块渲染到一个不在页面上的容器里
-                // （不卡、也不用排版），全部好了再一次换上去，人看到的是旧内容直接变成新内容、滚动位置由调用方接着设。
+                // （不卡、也不用排版），全部好了再一次换上去，人看到的是旧内容直接变成新内容。
+                // 滚动位置在这里处理（换上那一刻的位置保持不动），调用方不要再设——在调用方用渲染前记下的位置去设，会把人在旧内容上滑到的地方冲掉。
                 // 第一版这里走的是整篇一次渲染，大文档照样卡几秒（审查查出）。
                 const off = document.createElement('div');
                 if (!(await renderChunked(chunks, off, stale, null, true))) return false;
@@ -2522,7 +2550,9 @@
         // head 是每批开头要补上的链接定义（没有就是空串）。不切时返回 null。
         function splitForChunkedRender(body) {
             if (body.length < MIN_CHUNKED_CHARS) return null;
-            if (/^ {0,3}\[\^[^\]\n]+\]:/m.test(body)) return null;
+            // 脚注定义在哪都算（不只顶格）：写在引用块、列表里的 `> [^1]: …` 原来漏了，被当成链接定义补到每一批开头，
+            // 每批各冒出一个脚注区（第二轮审查查出）。宁可多认几个不切，也不能切错
+            if (/\[\^[^\]\n]+\]:/.test(body)) return null;
             // 跟编辑页目录的 tocMarked 一样用单独的实例，只带会影响「块怎么切」的公式扩展（没有自己的状态）和探针。
             // 不能用全局 marked 的分词：脚注扩展把状态存在自己身上，只有完整的 marked.parse 才复位（见 sourceHeadings 的说明）。
             // 探针放最后：marked 把后注册的块级扩展排在前面先问，探针得排第一个才每块都问得到。
@@ -2562,7 +2592,9 @@
             const pieces = [];
             let from = 0;
             for (let j = 1; j < n; j++) {
-                if (cnt(j + 1) > cnt(j) && top[cnt(j)].type !== 'space') { pieces.push(src.slice(from, start(j))); from = start(j); }
+                // 只切在行首：start() 截在缩进的「  $$」前面时，前面的空格留在上一块里，切口在行中间。
+                // 探针得接在一行开头才能当 HTML 块；原来在这种地方补一个换行，那几个空格就变成了空白行、改了上一段的输出（第二轮审查查出）
+                if (cnt(j + 1) > cnt(j) && top[cnt(j)].type !== 'space' && src.charCodeAt(start(j) - 1) === 10) { pieces.push(src.slice(from, start(j))); from = start(j); }
             }
             pieces.push(src.slice(from));
             if (pieces.length < 2) return null;
@@ -2608,31 +2640,35 @@
             if (t && t.nodeType === 3 && t.data.startsWith('\n\n')) { t.data = t.data.slice(2); if (!t.data) t.remove(); }
         }
         // 切口干不干净，问浏览器自己的 HTML 解析器（2026-10-31）。
-        // 一批的内容末尾放一个探针 <span data-mdr-probe>，跟正文一起走 marked → DOMPurify → innerHTML，然后看它落在哪：
+        // 一批的内容末尾放一个探针 <mark data-mdr-probe=随机值>，跟正文一起走 marked → DOMPurify → innerHTML，然后看它落在哪：
         //   · 落在这一批的最外层、而且是最后一个元素：解析到这里时没有任何没闭合的元素（<details>、<p>、<table>…），
         //     也没有「待重新打开」的格式标签（没闭合的 <b> 会在后面每一段里重开，探针会被它包住）——
         //     这时下一批从头解析，跟整篇一次解析走到这里的状态一样，切得干净；
         //   · 别的情况都不干净：被元素或格式标签包住、被挪到没闭合的表格前面（表格「寄养」规则）、
-        //     在 <select> 里被丢掉、在没闭合的代码块 / 注释 / <textarea> 里变成了文字。
-        // 选 span：它不像 div 那样会顺手关掉没闭合的 <p>（那样会把不干净判成干净），插入前又一定会触发「重开格式标签」。
+        //     在 <select> 里被丢掉、在没闭合的代码块 / 注释 / <textarea> 里变成了文字、留在没闭合的 <svg>/<math> 里。
+        // 选 mark：它不像 div 那样会顺手关掉没闭合的 <p>（那样会把不干净判成干净），插入前又一定会触发「重开格式标签」；
+        // 也不在规范「遇到就跳出 SVG / MathML」的那张标签表里——第二版用的 span 在表里，会把没闭合的 <svg> 强行关掉、
+        // 自己落回最外层，切口在 <svg> 里面也被判成干净（第二轮审查查出）。mark 留在 SVG 里（DOMPurify 还会把它当成不认识的 SVG 元素删掉），都算不干净。
+        // 属性值每次页面加载随机生成，只认最后一个元素：文档里自己写了同名属性的元素既不会被误认，也不会被误删。
         // 写成两行：第一行是单独一个完整开标签，markdown 才把它当成 HTML 块原样输出。
         // 前面不另加空行：探针就放在下一块本来开始的位置，顶替下一块的第一行。加了空行的话，前面的 HTML 块、注释
         // 会把这些空行吞进自己的输出、多出空白（随机对比测试查出）。探针在这里起不了新块时（被前面的段落、列表、表格当成续行吞进去），
         // 它会落在元素里面、判成不干净，只是少切一刀，不会切错。
         // 第一版是用正则数开闭标签来猜，格式标签、多余的结束标签、自动链接 <https://…> 都猜错过（两轮审查 + 随机对比测试查出），
         // 那等于在临摹 HTML 规范；现在判据就是规范本身的实现。
-        // 第一行的 <link> 是「载体」：span 那种 HTML 块按 CommonMark 不能打断段落，标题紧跟在段落后面（中间没空行）时
+        // 第一行的 <link> 是「载体」：mark 那种 HTML 块按 CommonMark 不能打断段落，标题紧跟在段落后面（中间没空行）时
         // 探针会被吞成段落续行，整篇没空行的文档每一批都判不干净、反复并批（量到 600 多 ms 的长任务）。
-        // <link> 能打断段落，而在浏览器里它不会顺手关掉没闭合的 <p>、也不触发格式标签重开，不影响 span 的判断；
-        // DOMPurify 默认就会去掉它，没去掉的话这里也会删。
-        const BATCH_PROBE = '<link data-mdr-probe-carrier>\n<span data-mdr-probe>\n</span>\n';
+        // <link> 能打断段落，而在浏览器里它不会顺手关掉没闭合的 <p>、也不触发格式标签重开，不影响 mark 的判断；
+        // DOMPurify 默认会去掉它；万一没去掉，它只会紧挨在探针前面，那里删。
+        const PROBE_ID = 'p' + Math.random().toString(36).slice(2, 12);
+        const BATCH_PROBE = `<link data-mdr-probe-carrier="${PROBE_ID}">\n<mark data-mdr-probe="${PROBE_ID}">\n</mark>\n`;
         function takeBatchProbe(box) {
-            const p = box.querySelector('span[data-mdr-probe]');
-            const clean = !!p && p.parentNode === box && box.lastElementChild === p;
+            const p = box.lastElementChild;
+            const clean = !!p && p.tagName === 'MARK' && p.getAttribute('data-mdr-probe') === PROBE_ID;
             if (clean) {
-                const carrier = box.querySelector('[data-mdr-probe-carrier]');
-                if (carrier) carrier.remove();
-                // 探针三行在输出里留下的换行：span 前面那个（载体那一行的）、span 后面那个
+                const carrier = p.previousElementSibling;
+                if (carrier && carrier.getAttribute('data-mdr-probe-carrier') === PROBE_ID) carrier.remove();
+                // 探针三行在输出里留下的换行：mark 前面那个（载体那一行的）、mark 后面那个
                 const before = p.previousSibling, after = p.nextSibling;
                 p.remove();
                 if (before && before.nodeType === 3 && before.data.endsWith('\n')) { before.data = before.data.slice(0, -1); if (!before.data) before.remove(); }
@@ -2660,11 +2696,15 @@
             target.textContent = '';
             // 清空后明确回到 0：后面判断「人滑过没有」以它为准（不置 0 的话，第一批挂上去时浏览器会把旧位置夹到新内容的最大可滚距离，不一定是 0）
             if (restore) restore.pane.scrollTop = 0;
+            // 还没取走的片一共多少字：开头算一次，取一片减一片（不在每次并批时从头加一遍）
+            let restLen = 0;
+            for (const p of pieces) restLen += p.length;
             for (let i = 0; i < pieces.length;) {
                 const want = Math.max(1, BATCH_MS / msPerChar);
                 const first = i === 0;
                 let text = pieces[i++];
                 while (i < pieces.length && text.length + pieces[i].length <= want) text += pieces[i++];
+                restLen -= text.length;
                 const t0 = performance.now();
                 let head, box, parsed = 0;
                 for (;;) {
@@ -2676,14 +2716,22 @@
                     // 垫上占位以后解析器一上来就在正文中间，跟整篇一次解析时一样（2026-10-30 对比测试查出的）。
                     // 一批开头的空行（空行块，本来什么都不输出）要去掉：不然垫在前面的占位 HTML 块会把它们吞进自己的输出、多出空白
                     const last = i >= pieces.length;
-                    const md = (first ? head + text : BATCH_SENTINEL + head + text.replace(/^(?:[ \t]*\n)+/, '')) + (last ? '' : (text.endsWith('\n') ? '' : '\n') + BATCH_PROBE);
+                    const md = (first ? head + text : BATCH_SENTINEL + head + text.replace(/^(?:[ \t]*\n)+/, '')) + (last ? '' : BATCH_PROBE);
                     box.innerHTML = marked.parse(md);
                     parsed += md.length;
                     if (!first) dropBatchSentinel(box);
                     if (last || takeBatchProbe(box)) break;
-                    // 切口在没闭合的元素里：至少再并进跟现在一样多的内容重来（翻倍，最坏总共多解析一倍左右）
-                    const goal = text.length * 2;
-                    while (i < pieces.length && text.length < goal) text += pieces[i++];
+                    // 切口在没闭合的元素里：至少再并进跟现在一样多的内容重来（翻倍，最坏总共多解析一倍左右）。
+                    // 并进来以后会超过剩下的一半，就直接把剩下的全拿上，省得最后再白做一遍。
+                    // 重来之前先让出主线程（第二轮审查查出：原来翻倍重试全在一个任务里，中间不让出）。
+                    // 已知局限：文档开头附近有一个一直没闭合的 <font>、<b>、<details>，从那里往后就只能一次做完，跟改之前一样卡。
+                    const before = text.length, goal = before * 2;
+                    if (goal - before >= restLen / 2) while (i < pieces.length) text += pieces[i++];
+                    else while (i < pieces.length && text.length < goal) text += pieces[i++];
+                    restLen -= text.length - before;
+                    await yieldToBrowser();
+                    if (stale()) return false;
+                    sliceStart = performance.now();
                 }
                 decorateRendered(box, usedSlugs);
                 if (convertMermaid(box)) hasMermaid = true;
@@ -2865,7 +2913,7 @@
             if (!hasToc) tocContent.innerHTML = '<div class="toc-empty">暂无目录</div>';
             headings.forEach(h => {
                 const link = document.createElement('a'); link.href = `#${h.id}`; link.className = `toc-link toc-${h.tagName.toLowerCase()}`; link.textContent = h.textContent;
-                link.onclick = (e) => { e.preventDefault(); scrollToInPane(h, vRead); if (isMobileWidth()) closeTocMobile(); };
+                link.onclick = (e) => { e.preventDefault(); markReadScrollInput(); scrollToInPane(h, vRead); if (isMobileWidth()) closeTocMobile(); };
                 tocContent.appendChild(link);
                 tocLinks.push({ h, link });
             });
@@ -3106,6 +3154,16 @@
             scrollTextareaToOffset(item.offset);
             if (previewVisible()) { if (previewDirty) flushPreview(); else scrollPreviewToCursor(); }
         }
+
+        // 用户最后一次「让阅读区滚动的操作」是什么时候：滚轮、触摸、按下滚动条、翻页键、点目录。
+        // 程序自己设 scrollTop 不算——渲染期间判断「人滑过没有」靠这个，不靠拿 scrollTop 跟预期值比。
+        let lastReadScrollInput = -Infinity;
+        const markReadScrollInput = () => { lastReadScrollInput = performance.now(); };
+        ['wheel', 'touchstart', 'pointerdown'].forEach(t => vRead.addEventListener(t, markReadScrollInput, { passive: true }));
+        document.addEventListener('keydown', (e) => {
+            if (currentState === 'read' && /^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End| )$/.test(e.key)) markReadScrollInput();
+        });
+        function userScrolledReadSince(t) { return lastReadScrollInput >= t; }
 
         let tocRaf = 0;
         vRead.addEventListener('scroll', () => {

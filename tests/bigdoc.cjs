@@ -12,7 +12,9 @@ const { execSync } = require('child_process');
 const { open, sleep } = require('./lib/cdp.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const BASE_REF = process.env.MDR_BASE || '3fd2505';
-const MAX_TASK_MS = 400;   // 分块的文档：渲染期间最长一次主线程任务的上限（旧版同样的文档是几秒到十几秒）
+// 机器忙、或者在慢机器上跑时，下面这些时间阈值统一乘上 MDR_PERF_SLACK（默认 1）
+const SLACK = +(process.env.MDR_PERF_SLACK || 1);
+const MAX_TASK_MS = 400 * SLACK;   // 分块的文档：渲染期间最长一次主线程任务的上限（旧版同样的文档是几秒到十几秒）
 
 // ---------- 语料：故意把各种「切开就会出错」的结构反复堆满 ----------
 function corpus() {
@@ -151,6 +153,31 @@ Setext 标题 ${i}
     for (let i = 0; i < 5000; i++) md += `[r${i}]: https://example.com/${i} "标题${i}"\n`;
     md += '[home]: https://example.com/\n[HOME]: https://dup.example.com/\n';
     docs['many-defs'] = md;
+    // ---- 2026-10-31 第二轮 /code-review 查出的几种 ----
+    // 写在引用块里的脚注定义：整篇不切，结果跟整篇一样
+    let fq = '';
+    for (let i = 0; fq.length < 60 * 1024; i++) fq += `第${i}段 引用脚注[^1]。\n\n`;
+    docs['footnote-nested'] = fq + '> [^1]: 这是写在引用块里的注释\n';
+    // 隔着空行写的内联 SVG：切口不能落在 <svg> 里面
+    let sv = '';
+    for (let i = 0; sv.length < 80 * 1024; i++) sv += `段落 ${i}\n\n<svg width="20" height="20">\n\n<rect width="10" height="10"/>\n\n<circle cx="5" cy="5" r="3"/>\n\n</svg>\n\n`;
+    docs['svg-blank-lines'] = sv;
+    // 开头附近有一个一直没闭合的 <font>：结果要跟整篇一样（性能退回整篇渲染，是已知局限）
+    let ft = '第一段 <font color=red>没闭合的红字\n\n';
+    for (let i = 0; ft.length < 80 * 1024; i++) ft += `后面的段落 ${i} 一些文字。\n\n`;
+    docs['unclosed-font'] = ft;
+    // 文档里自己写了跟探针同名的属性：不能被误删、也不能让后面全都切不开
+    let pc = '';
+    for (let i = 0; pc.length < 80 * 1024; i++) pc += `段落 ${i}\n\n<div data-mdr-probe-carrier>重要内容 ${i}</div>\n\n<span data-mdr-probe>x${i}</span>\n\n<mark data-mdr-probe>m${i}</mark>\n\n`;
+    docs['probe-lookalike'] = pc;
+    // 缩进的 $$ 开头：start() 截在行中间
+    let ind = '';
+    for (let i = 0; ind.length < 60 * 1024; i++) ind += `文字 ${i}\n  $$\n\nx_${i}=1\n\n$$\n\n`;
+    docs['indented-math'] = ind;
+    // 空白行全带 tab、几百 KB 一整段：$$ 的 start() 不能每次都量到段落末尾
+    let tg = '';
+    for (let i = 0; tg.length < 300 * 1024; i++) tg += `段落 ${i}\n$$\n\t\nx_${i}\n\t\n$$\n\t\n`;
+    docs['tab-giant-paragraph'] = tg;
     // 小文档：不切，走原来的路
     docs['small'] = '# 小\n\n一段 [x][y]\n\n[y]: https://y.com\n';
     for (const f of (process.env.MDR_BIGDOC_EXTRA || '').split(';').filter(Boolean)) docs['extra:' + path.basename(f)] = fs.readFileSync(f, 'utf8');
@@ -200,7 +227,7 @@ async function renderAll(root, docs) {
     }
     // $$ 块公式 start() 的新旧写法随机对比（只在新版页面里跑：旧写法照抄在下面）
     const fuzz = docs.__fuzz ? null : await c.ev(`(() => {
-        if (typeof mathBlockExtension === 'undefined' || !mathBlockExtension.start.toString().includes('BLANK_AFTER')) return null;
+        if (typeof mathBlockExtension === 'undefined' || !mathBlockExtension.start.toString().includes('PARA')) return null;
         const oldStart = function (src) {   // 3fd2505 版原文
             const re = /(?:^|\\n)[ \\t]*\\$\\$[ \\t]*\\n[ \\t]*\\n/g;
             let m;
@@ -264,7 +291,8 @@ async function renderAll(root, docs) {
             const pool = ['', '', '', '', '段落文字 [链][a] 和 [b]', '第二行接着写', '# 标题', '标题二', '---', '===', '- 列表项', '  - 嵌套', '1. 有序', '3. 松散',
                 '    缩进代码', '\`\`\`', '\`\`\`js', 'code()', '$$', '\\t', ' \\t ', 'x^2', '$a$ 行内', '> 引用', '>', '> [!NOTE]', '| a | b |', '|---|---|', '| 1 | 2 |',
                 '<details>', '<summary>s</summary>', '</details>', '<div>', '</div>', '<div/>', '点这里：<details>', '<b>粗', '</b>', '<!-- 注释 -->', '<p>', '<https://x.com>',
-                '</details>', '</details>', '</div>', '</div>', '</b>', '[a]: https://a.com', '[b]: <https://b.com> "t"', '[A]: https://dup.com', '> [c]: https://c.com', '- [d]: https://d.com', '[c][] 和 [d]', '***', '<meta name=x>', '<br>', 'Setext', '<table><tr><td>x</td></tr></table>'];
+                '</details>', '</details>', '</div>', '</div>', '</b>', '[a]: https://a.com', '[b]: <https://b.com> "t"', '[A]: https://dup.com', '> [c]: https://c.com', '- [d]: https://d.com', '[c][] 和 [d]', '***', '<meta name=x>', '<br>', 'Setext', '<table><tr><td>x</td></tr></table>',
+                '  $$', ' $$', '<svg width=9>', '</svg>', '<rect width=3/>', '<font color=red>', '</font>', '<math>', '</math>', '<span data-mdr-probe>u</span>'];
             // mulberry32：32 位整数运算、不丢精度（第一版用 seed * 1103515245 的浮点乘法，换种子序列也一样，等于没换）
             let seed = ${+(process.env.MDR_CHUNKFUZZ_SEED || 777)} >>> 0;
             const rnd = n => { seed = (seed + 0x6D2B79F5) >>> 0; let x = seed; x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return (((x ^ (x >>> 14)) >>> 0) % n); };
@@ -309,7 +337,7 @@ async function renderAll(root, docs) {
             const p2 = openDoc('big2');
             for (let k = 0; k < 2000 && !(currentState === 'read' && readerContent.children.length >= 200); k++) await sleep(2);
             r.scrolledMidRender = !document.querySelector('#toc-content .toc-link');
-            vRead.scrollTop = 3000;
+            vRead.dispatchEvent(new WheelEvent('wheel', { deltaY: 3000 })); vRead.scrollTop = 3000;   // 带一次滚轮输入：程序设 scrollTop 不算人滚
             await p2; for (let k = 0; k < 600 && !document.querySelector('#toc-content .toc-link'); k++) await sleep(50);
             await sleep(400);
             await switchState('home');
@@ -376,15 +404,18 @@ async function renderAll(root, docs) {
     }
     check(cf.cut >= (+(process.env.MDR_CHUNKFUZZ_N || 60)) / 2 && cf.bad === 0, `随机拼的大文档：${cf.cut} 份切了块，分块渲染跟整篇渲染逐字相同（${cf.bad} 份不同）` + (cf.firstBad ? '\n    ' + JSON.stringify(cf.firstBad) : ''));
     const r1 = B.review1 || {};
+    check(B.out['footnote-nested'].pieces === 0, '引用块里有脚注定义的不切');
+    // 只看切分（就是分词，$ 的 start() 的代价全在这一步）。全部渲染完的时间是 KaTeX 排几千个公式本身，跟文档长度成正比（实测 75/150/300 KB 分词 9/20/45 ms）
+    check(B.out['tab-giant-paragraph'].splitMs < 300 * SLACK, `空白行全带 tab 的 300 KB 一整段：切分（分词）${B.out['tab-giant-paragraph'].splitMs}ms < 300ms`);
     check(B.out['autolink-start'].pieces > 1, '开头是 <https://…>、邮箱、<T>、<p> 的文档照样切 ' + B.out['autolink-start'].pieces);
-    check(B.out['many-defs'].pieces > 1 && B.out['many-defs'].splitMs < 300, `5000 个链接定义：切分 ${B.out['many-defs'].splitMs}ms < 300ms`);
-    check(B.out['many-defs'].ms < 8000, `5000 个链接定义：全部渲染完 ${B.out['many-defs'].ms}ms < 8000ms`);
+    check(B.out['many-defs'].pieces > 1 && B.out['many-defs'].splitMs < 300 * SLACK, `5000 个链接定义：切分 ${B.out['many-defs'].splitMs}ms < 300ms`);
+    check(B.out['many-defs'].ms < 8000 * SLACK, `5000 个链接定义：全部渲染完 ${B.out['many-defs'].ms}ms < 8000ms`);
     check(r1.leftMidRender && r1.staleOnLeave && r1.staleOnLeave.after === r1.staleOnLeave.before, '第一屏一出就去编辑页：阅读区的分块渲染停下 ' + JSON.stringify([r1.leftMidRender, r1.staleOnLeave]));
     check(r1.scrolledMidRender && r1.posSaved === true, '渲染过程中往下读、渲染完离开：读到的位置记下了');
     check(JSON.stringify(r1.guess) === JSON.stringify([false, false, true, true, true]), '猜目录：front matter、分隔线不算，下划线式标题、# 标题算 ' + JSON.stringify(r1.guess));
     // 已知局限（PROJECT_STATUS 第 17 条）：解析在页面外分块做、不卡，但换上新内容那一下浏览器要整篇排一次版，
     // 这份公式密集的语料约 1 秒（旧版整篇解析 + 排版约 12 秒）。2000 ms 是防退步的护栏，不是「不卡」的标准
-    check(r1.inPlace && r1.inPlace.changed && Math.abs(r1.inPlace.after - r1.inPlace.before) < 2 && r1.inPlace.maxTask <= 2000,
+    check(r1.inPlace && r1.inPlace.changed && Math.abs(r1.inPlace.after - r1.inPlace.before) < 2 && r1.inPlace.maxTask <= 2000 * SLACK,
         '另一个标签页改了正在看的大文档：换上新内容、位置不动，最长一次任务 ≤ 2000ms（换上那一下要整篇排版，已知局限） ' + JSON.stringify(r1.inPlace));
     check(B.errors.length === 0, '新版页面没有报错 ' + JSON.stringify(B.errors));
     console.log(fail ? `\n${fail} 条没过` : '\n全部通过');
