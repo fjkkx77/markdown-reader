@@ -139,6 +139,12 @@
         @media (min-width: 768px) { .toc-sidebar.collapsed { width: 0; border: none; padding: 0; overflow: hidden; } }
         .toc-title { font-size: 12px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; padding: 0 20px 10px; letter-spacing: 0.5px; }
         .toc-link { display: block; padding: 8px 20px; color: var(--text-main); text-decoration: none; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 3px solid transparent; }
+        /* 目录栏里看不见的条目不排版（2026-10-30）：近 900 条中文标题第一次显示时，浏览器要逐条查字体、排字形，一口气 250 ms 左右；
+           屏幕外的跳过，滚到附近再排。没排之前内容区按 --toc-row-h 算高度——它是 measureTocRows 在这台设备上现量的真实行高
+           （行高是 normal，跟字体有关，各平台不同，不能写死），量不到时退回 20px / 19px（Windows Chrome 实测值）。
+           contain-intrinsic-size 管的是内容区，上下 8px 内边距另算。 */
+        #toc-content .toc-link { content-visibility: auto; contain-intrinsic-size: auto var(--toc-row-h, 20px); }
+        #toc-content .toc-h3, #toc-content .toc-h4 { contain-intrinsic-size: auto var(--toc-row-h-small, 19px); }
         .toc-link:active { background: rgba(128,128,128,0.1); }
         .toc-h1 { font-weight: 600; } .toc-h2 { padding-left: 30px; } .toc-h3 { padding-left: 40px; font-size: 13px; color: var(--text-secondary); }
         /* 四级标题原来没写，退回到 .toc-link 的 20px，比二、三级还浅 */
@@ -517,6 +523,39 @@
     <script>
         const { markedHighlight } = globalThis.markedHighlight;
 
+        // ================= marked 15 的 walkTokens 改成线性 =================
+        // 2026-10-30 打开 2.6 MB 的文档卡 4 秒，CPU 采样里 walkTokens 自己就占了 1.0~1.3 秒。
+        // 原因在 marked 15.0.12 源码：每走过一个节点都 `values = values.concat(...)`，把已经攒下的结果整份复制一遍，
+        // n 个节点就复制 1+2+…+n 次，是 O(n²)——文档大一倍，这一步慢四倍。
+        // marked 16 起官方已改成逐个 push（下面照 18.1.2 源码的写法），这里在钉死的 15.0.12 上打同样的补丁：
+        // 返回的数组内容、顺序跟原来一模一样，只是不再反复复制。以后整组升级 marked 到 16+ 时这段可以删。
+        (function linearWalkTokens() {
+            const proto = marked.Marked && marked.Marked.prototype;
+            if (!proto || typeof proto.walkTokens !== 'function') return;
+            const pushAll = (out, v) => { if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) out.push(v[i]); } else out.push(v); };
+            proto.walkTokens = function (tokens, callback) {
+                const values = [];
+                for (const token of tokens) {
+                    pushAll(values, callback.call(this, token));
+                    switch (token.type) {
+                        case 'table':
+                            for (const cell of token.header) pushAll(values, this.walkTokens(cell.tokens, callback));
+                            for (const row of token.rows) for (const cell of row) pushAll(values, this.walkTokens(cell.tokens, callback));
+                            break;
+                        case 'list':
+                            pushAll(values, this.walkTokens(token.items, callback));
+                            break;
+                        default: {
+                            const childTokens = this.defaults.extensions && this.defaults.extensions.childTokens && this.defaults.extensions.childTokens[token.type];
+                            if (childTokens) childTokens.forEach(k => pushAll(values, this.walkTokens(token[k].flat(Infinity), callback)));
+                            else if (token.tokens) pushAll(values, this.walkTokens(token.tokens, callback));
+                        }
+                    }
+                }
+                return values;
+            };
+        })();
+
         // ================= 数学公式（KaTeX） =================
         // 2026-10-06 换掉了 marked-katex-extension：它的规则要求 $ 前后必须是空格或标点，
         // 中文里公式几乎都是紧贴着字写的——「面积是$\pi r^2$平方米」「质能方程：$E = mc^2$」
@@ -596,23 +635,38 @@
             if (!m || /\$\$/.test(m[1]) || !m[1].trim()) return null;
             return m;
         };
+        const BLANK_AFTER = /\n[ \t]*\n/y;   // 粘连匹配：只看 lastIndex 那一处，不往后扫
         const mathBlockExtension = {
             name: 'mathBlock',
             level: 'block',
+            // 2026-10-30 改：只在「接下来这一段」里找。
+            // 原来用正则从当前位置一直扫到全文末尾，而 marked 每认一个段落就调一次 start()：段落数 × 全文长度，平方级。
+            // 2.6 MB 的文档光这一条正则就花 250 ms，大十倍就是 25 秒。
+            // start() 的返回值只用来截断接下来这一段（marked 用它切出 cutSrc 再认段落），所以只需看这一段：
+            //   · 这一段到哪结束，直接用 marked 自己认段落的那条正则量（marked 紧接着本来就要跑它，代价跟段落一样长）；
+            //   · 能当开头的 $$ 后面必须紧跟空行，而空行一定结束段落，所以它只可能是这一段的最后一行。
+            // 段落之外更远处的候选原来也会返回，但截在段落结束之后，切出来的段落一样（tests/bigdoc.cjs 新旧逐字对比）。
+            // 不在顶层（列表项里面）时 marked 根本不认段落、用不上返回值，直接 -1。
+            // 第一版只找「第一个空行」，全文没有空行的文档又会一直扫到文末（tests/bigdoc.cjs 的 noblank 量出来卡 400 ms）。
             start(src) {
-                const re = /(?:^|\n)[ \t]*\$\$[ \t]*\n[ \t]*\n/g;
-                let m;
-                while ((m = re.exec(src))) {
-                    const at = m.index + m[0].indexOf('$$');
-                    re.lastIndex = m.index + 1;
-                    const parts = src.slice(0, at).split(/\n[ \t]*\n/);
-                    let n = (parts[parts.length - 1].match(/\$\$/g) || []).length;
-                    // marked 调 start() 时传的是去掉第一个字符的 src：这一段开头的「$$」只剩一个「$」，补上
-                    if (parts.length === 1 && /^\$(?!\$)/.test(src)) n++;
-                    if (n % 2 === 1) continue; // 前面的公式的结尾
-                    if (matchMathBlock(src.slice(at))) return at;
-                }
-                return -1;
+                if (!this.lexer.state.top) return -1;
+                // marked 传进来的是去掉第一个字符的 src：要是那一行本来只有一个字，开头就是换行，段落正则从下一个字量起
+                const skip = src.charCodeAt(0) === 10 ? 1 : 0;
+                const para = this.lexer.tokenizer.rules.block.paragraph.exec(skip ? src.slice(1) : src);
+                if (!para) return -1;
+                const end = skip + para[0].replace(/\n+$/, '').length;
+                BLANK_AFTER.lastIndex = end;
+                if (!BLANK_AFTER.test(src)) return -1;     // 段落后面紧跟的是空行
+                const lineStart = src.lastIndexOf('\n', end - 1) + 1;
+                const line = src.slice(lineStart, end);
+                if (!/^[ \t]*\$\$[ \t]*$/.test(line)) return -1;
+                const at = lineStart + line.indexOf('$$');
+                // 这一段（第一个空行之前就是同一段）里它前面有几个 $$：奇数个说明它是在给前面的公式收尾
+                let n = (src.slice(0, at).match(/\$\$/g) || []).length;
+                // marked 调 start() 时传的是去掉第一个字符的 src：这一段开头的「$$」只剩一个「$」，补上
+                if (/^\$(?!\$)/.test(src)) n++;
+                if (n % 2 === 1) return -1;
+                return matchMathBlock(src.slice(at)) ? at : -1;
             },
             tokenizer(src) {
                 const match = matchMathBlock(src);
@@ -1212,11 +1266,19 @@
                 lastReadFileId = currentFile.id;
                 lsSet('mdr-last-doc', currentFile.id);
                 renderDraftBar();
-                if (!(await renderMarkdown(currentFile.content, readerContent))) return;
+                // 换文档先回到顶部、再渲染：大文档是分块边渲染边往下长的（renderChunked），
+                // 人可能在后面几块还没出来时就已经往下读了，渲染完再回顶部会把人拽回去。
+                const backToEditSpot = sameDoc && prevState === 'edit';
+                if (!backToEditSpot) vRead.scrollTop = 0;
+                // 渲染之前先猜这篇有没有目录，把电脑上的目录栏先开 / 关到位（见 guessHasToc）；旧目录先撤掉，免得点到上一篇的标题
+                tocContent.innerHTML = ''; tocLinks = [];
+                hasToc = guessHasToc(currentFile.content);
+                updateTocLayout();
+                // 从编辑页回来：回到刚才读到的位置。分块渲染时，内容一长到够得着那里就跳过去（不等全部渲染完），见 renderChunked
+                if (!(await renderMarkdown(currentFile.content, readerContent, backToEditSpot ? { restore: { pane: vRead, top: lastReadScroll } } : {}))) return;
                 if (currentState !== 'read') return;
                 generateTOC();
-                if (sameDoc && prevState === 'edit') vRead.scrollTop = lastReadScroll;
-                else { vRead.scrollTop = 0; offerResume(); }
+                if (!backToEditSpot) offerResume();
                 updateTocActive();
                 enablePosSaveSoon();
             } else if (newState === 'edit') {
@@ -2238,7 +2300,8 @@
                 currentFile = { ...f };
                 const top = vRead.scrollTop;
                 disablePosSave();
-                renderMarkdown(f.content, readerContent).then(ok => {
+                // 整篇一次渲染、不分块：要原地换内容再回到原来的位置；分块的话会先清空、从顶上长出来、渲染完再跳回去（中间人还可能滑了）
+                renderMarkdown(f.content, readerContent, { whole: true }).then(ok => {
                     if (!ok || currentState !== 'read') return;
                     generateTOC(); vRead.scrollTop = top; updateTocActive(); renderDraftBar(); enablePosSaveSoon();
                 });
@@ -2257,7 +2320,7 @@
         let lastRenderCost = 0; // 上一次编辑预览「解析 + 写进页面」花了多少毫秒，决定下一次要不要等打字停顿
 
         // 返回 false 表示这次渲染已经被更新的一次取代、中途放弃了
-        async function renderMarkdown(text, target) {
+        async function renderMarkdown(text, target, opts = {}) {
             const seq = (renderSeqs.get(target) || 0) + 1;
             renderSeqs.set(target, seq);
             const stale = () => renderSeqs.get(target) !== seq;
@@ -2275,6 +2338,10 @@
             // 标记也在 marked.parse 里生成、同样经过 DOMPurify，不引入任何未净化的 HTML。
             const isPreview = target === editorPreview;
             const t0 = performance.now();
+            // 阅读页的大文档：切成若干块、分时间片一块块渲染，页面不再整段卡死（见 renderChunked）。
+            // 编辑预览、小文档、带脚注的文档、opts.whole（原地刷新同一篇）照旧一次渲染完。
+            const chunks = isPreview || opts.whole ? null : splitForChunkedRender(body);
+            if (chunks) return renderChunked(chunks, target, stale, opts.restore);
             markBlocks = isPreview;
             markBlocksOut = [];
             let html;
@@ -2287,17 +2354,27 @@
             // 再打上起始行号，粒度细到"源码一行"。只读 token 的 raw 算行号，不生成任何 HTML。
             if (isPreview) tagBlockDetails(target, blocks, markSrc);
 
+            decorateRendered(target, new Set());
+            if (isPreview) lastRenderCost = performance.now() - t0;
+
+            if (convertMermaid(target) && !stale()) await runMermaid(Array.from(target.querySelectorAll('.mermaid[data-source]')), stale);
+            if (opts.restore && !stale()) opts.restore.pane.scrollTop = opts.restore.top;
+            return !stale();
+        }
+
+        // marked.parse 出来、已经净化过的 HTML 放进 DOM 之后的加工：标题锚点、外链、代码块的复制按钮和行号。
+        // root 可以是整个正文，也可以是分块渲染时还没挂上去的一块（usedSlugs 跨块共用，同名标题照样编号 -1、-2）。
+        function decorateRendered(root, usedSlugs) {
             // 标题锚点：使用 GitHub 风格 slug，支持文档内 [文字](#标题) 跳转。
             // 脚注区自带的「脚注」标题已经有 id（脚注链接靠它），不动。
-            const usedSlugs = new Set();
-            target.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((heading) => {
+            root.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((heading) => {
                 if (heading.closest('.footnotes')) return;
                 heading.id = slugify(heading.textContent, usedSlugs);
             });
 
             // 外部链接在新标签页打开，不把阅读器整个换掉（P3-1）。DOMPurify 默认会删掉 target 属性，
             // 所以在净化之后、在 DOM 上加；rel=noopener 让新页面拿不到这一页。
-            target.querySelectorAll('a[href]').forEach((a) => {
+            root.querySelectorAll('a[href]').forEach((a) => {
                 const href = a.getAttribute('href');
                 if (!/^https?:\/\//i.test(href)) return;
                 try { if (new URL(href).origin === location.origin) return; } catch (_) { return; }
@@ -2306,7 +2383,7 @@
             });
 
             // 代码块复制按钮：用外层 wrapper 承载按钮，避免 pre 横向滚动时按钮跟着移动
-            target.querySelectorAll('pre code').forEach((block) => {
+            root.querySelectorAll('pre code').forEach((block) => {
                 const pre = block.parentNode;
                 if (pre.parentNode.classList.contains('code-block-wrapper')) return;
                 const copyBtn = document.createElement('button'); copyBtn.className = 'copy-code-btn'; copyBtn.innerHTML = '<i class="fas fa-copy"></i>';
@@ -2331,10 +2408,11 @@
                 wrapper.appendChild(pre);
                 wrapper.appendChild(copyBtn);
             });
-            if (isPreview) lastRenderCost = performance.now() - t0;
+        }
 
-            // Mermaid 图表：将 ```mermaid 代码块转换为图表，复制按钮一并迁移到图表容器上
-            const mermaidBlocks = target.querySelectorAll('pre code.language-mermaid');
+        // Mermaid 图表：将 ```mermaid 代码块转换为图表容器，复制按钮一并迁移过去（真正画图在 runMermaid）。返回有没有换到。
+        function convertMermaid(root) {
+            const mermaidBlocks = root.querySelectorAll('pre code.language-mermaid');
             if (mermaidBlocks.length > 0) {
                 mermaidBlocks.forEach((block) => {
                     const pre = block.parentNode;
@@ -2352,8 +2430,185 @@
                     if (copyBtn) wrapper.appendChild(copyBtn);
                     codeWrapper.replaceWith(wrapper);
                 });
-                if (!stale()) await runMermaid(Array.from(target.querySelectorAll('.mermaid[data-source]')), stale);
             }
+            return mermaidBlocks.length > 0;
+        }
+
+        // ================= 大文档分块渲染（阅读页） =================
+        // 2026-10-30：2.6 MB 的文档打开时主线程整段卡 3.8 秒（Chrome）/ 5.3 秒（Playwright WebKit），期间点哪都没反应。
+        // 卡的是三件事一口气做完：marked 把整篇解析成 HTML、DOMPurify 把整篇 HTML 净化一遍、浏览器把 1.5 万个元素一次排版。
+        // 做法学 CodeMirror 6：它的解析器就在主线程上跑，但按时间片来——一次最多干二三十毫秒就把主线程让出来
+        // （@codemirror/language 源码里的 Work 常量：Apply = 20、MinSlice = 25 ms，空闲时用 requestIdleCallback 接着做）。
+        //   ① 按 marked 自己的块级切分（只切块、不解析行内、不出 HTML）找出顶层块之间所有能切开的地方；
+        //   ② 拼成一批批，每批各走一遍完整的 marked.parse——postprocess 里的 DOMPurify 照常净化，XSS 安全约束不变；
+        //      加工（标题锚点、代码块按钮）在还没挂上去的那批上做完，再整批挂到正文末尾；
+        //   ③ 一个时间片里能做几批做几批，满 SLICE_MS 就让出一帧：这一帧里浏览器排版刚挂上的内容、响应滚动和点击。
+        // 第一屏几十毫秒就出来，后面的边读边往下长。整篇渲染完以后，正文的 HTML 跟原来一次渲染出来的逐字相同（对比测试钉着）。
+        //
+        // 下面这几种不切（返回 null，照旧整篇一次渲染）：
+        //   · 不到一个时间片就能做完的小文档（MIN_CHUNKED_CHARS）；
+        //   · 有脚注定义的——脚注编号全文统一、脚注区在文末，分开解析会每块各编各的；
+        //   · 引用式链接的定义写在列表、引用块里的——下面只会把顶层的定义补给每一块；
+        //   · 一个能切的地方都没有的。
+        // 已知局限：单独一块就特别大的（几 MB 的一张表、一个代码块）没法再切，那一块仍然一次做完。
+        //
+        // 每块多大不写死：同样 16K 字，纯文字解析 + 净化约 5 ms，满是公式的要 500 ms（KaTeX 排版慢几十倍，2026-10-30 实测）。
+        // 所以先在「每一个能切的地方」都切开（pieces），渲染时再按刚才实测的速度（毫秒/字）决定下一批拼几块，
+        // 让每一批大约 BATCH_MS；一个时间片满 SLICE_MS 就让出一帧。
+        // SLICE_MS：浏览器把超过 50 ms 的任务算「长任务」（W3C Long Tasks 规范）。一个时间片里除了这里的 JS，
+        // 还有挂上去之后的样式计算和排版，所以 JS 只占三分之一左右。
+        // MAX_SLICE_MS：一个时间片最长多久。150 ms 是我定的上限、没有官方出处；参照的是 RAIL 模型
+        // 「对输入 100 ms 内给出可见响应」——再长就退回成卡。时间片跟着实测的重排时间往上涨，到这里为止。
+        const SLICE_MS = 16, BATCH_MS = 8, MAX_SLICE_MS = 150;
+        const MIN_CHUNKED_CHARS = 32 * 1024;
+        let blockLexMarked = null;
+        // 「探针」：一个永远不匹配的块级扩展。marked 每认一个块之前都先问一遍块级扩展（会把剩下的原文和正在填的 token 数组传进来），
+        // 借这一下记下：这一块从原文第几个字开始、此刻顶层已经有几个 token、已经认到几个链接定义。
+        // 只记顶层（传进来的数组就是我们给的那一个）；引用块、列表里面的不记。
+        // 不能拿 token 的 raw 拼回原文来找边界：marked 15 不把链接定义放进 token 列表，被截断的段落续行合并时 raw 还会多插一个换行。
+        let probeTop = null, probeLog = null;
+        const chunkProbeExtension = {
+            name: 'chunkProbe',
+            level: 'block',
+            tokenizer(src, tokens) {
+                if (tokens === probeTop) probeLog.push(src.length, tokens.length, Object.keys(this.lexer.tokens.links).length);
+                return undefined;
+            }
+        };
+        const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+        // 一段 HTML 让「还没闭合的标签」多了几层（<details> +1、</details> -1）。注释、自闭合、空元素不算。
+        // 切块只切在 0 层的地方：<details> 里隔着空行写的 markdown 是好几个块，切开了 <details> 就包不住后面的内容。
+        function htmlDepthDelta(html) {
+            const s = html.replace(/<!--[\s\S]*?-->/g, '');
+            const re = /<(\/?)([a-zA-Z][\w-]*)\b[^>]*?(\/?)>/g;
+            let d = 0, m;
+            while ((m = re.exec(s))) {
+                if (m[3] || VOID_TAGS.has(m[2].toLowerCase())) continue;
+                d += m[1] ? -1 : 1;
+            }
+            return d;
+        }
+        // 返回 { pieces, head }：pieces 按顺序拼起来就是原文，相邻两片之间都是能切开分别解析的地方；
+        // head 是每批开头要补上的链接定义（没有就是空串）。不切时返回 null。
+        function splitForChunkedRender(body) {
+            if (body.length < MIN_CHUNKED_CHARS) return null;
+            if (/^ {0,3}\[\^[^\]\n]+\]:/m.test(body)) return null;
+            // 跟编辑页目录的 tocMarked 一样用单独的实例，只带会影响「块怎么切」的公式扩展（没有自己的状态）和探针。
+            // 不能用全局 marked 的分词：脚注扩展把状态存在自己身上，只有完整的 marked.parse 才复位（见 sourceHeadings 的说明）。
+            // 探针放最后：marked 把后注册的块级扩展排在前面先问，探针得排第一个才每块都问得到。
+            blockLexMarked = blockLexMarked || new marked.Marked({ gfm: true, breaks: true }, { extensions: [mathBlockExtension, mathExtension, chunkProbeExtension] });
+            const src = body.replace(/\r\n|\r/g, '\n');
+            const lexer = new marked.Lexer(blockLexMarked.defaults);
+            const top = [];
+            probeTop = top; probeLog = [];
+            try { lexer.blockTokens(src, top); }   // 只切块：不跑行内分词，也不产出 HTML
+            finally { probeTop = null; }
+            const log = probeLog; probeLog = null;
+            log.push(0, top.length, Object.keys(lexer.tokens.links).length);
+            // 第 j 步：从原文 start[j] 开始认一块；cnt[j] 是认之前顶层已有几个 token，links[j] 是已认到几个链接定义
+            const n = log.length / 3 - 1;
+            const start = j => src.length - log[3 * j], cnt = j => log[3 * j + 1], links = j => log[3 * j + 2];
+            if (n < 1 || start(0) !== 0) return null;
+            const defs = [];
+            for (let j = 0; j < n; j++) {
+                if (links(j + 1) === links(j)) continue;
+                // 这一步多认到了链接定义：顶层的定义不进 token 列表（cnt 不变）；cnt 变了说明定义在引用块、列表里，不切
+                if (cnt(j + 1) !== cnt(j)) return null;
+                defs.push(src.slice(start(j), start(j + 1)).trim());
+            }
+            // 能在第 j 步之前切开的条件：上一步新加了一个 token、这一步也新加一个——
+            // 也就是没有「接到上一个 token 后面」（单个换行并进上一块、被截断的段落续上、链接定义、相邻的 text 合并），
+            // 而且切口不在没闭合的 HTML 标签里面（htmlDepthDelta）。
+            const pieces = [];
+            let from = 0, depth = 0;
+            for (let j = 1; j < n; j++) {
+                const seg = src.slice(start(j - 1), start(j));
+                if (seg.charCodeAt(seg.search(/\S/)) === 60) depth = Math.max(0, depth + htmlDepthDelta(seg)); // 以 < 开头的块
+                if (depth === 0 && cnt(j) > cnt(j - 1) && cnt(j + 1) > cnt(j)) { pieces.push(src.slice(from, start(j))); from = start(j); }
+            }
+            pieces.push(src.slice(from));
+            if (pieces.length < 2) return null;
+            // 引用式链接 [文字][名字] 的定义可能写在别的片里：每批开头都补上全部定义（定义本身不显示任何东西）。
+            // 必须补在开头：同名定义按 CommonMark 是「第一个算数」，补在开头的就是全文第一个；
+            // 补在末尾还会被前面的 HTML 块把隔开用的空行吞进去，多出空白（2026-10-30 对比测试查出这两处）。
+            return { pieces, head: defs.length ? defs.join('\n') + '\n\n' : '' };
+        }
+        // 让出主线程：把后面的活排成一个新任务。按 HTML 规范的事件循环，两个任务之间浏览器会先处理排着的点击、滚动，
+        // 到了该出帧的时候也会先画一帧，所以不用专门等下一帧（原来用 requestAnimationFrame 等，JS 加排版一过 16 ms
+        // 就错过这一帧、白等一整帧，实测总时长翻倍）。MessageChannel 不像 setTimeout 连着用会被压到至少 4 ms。
+        const yieldChannel = new MessageChannel(), yieldQueue = [];
+        yieldChannel.port1.onmessage = () => { const r = yieldQueue.shift(); if (r) r(); };
+        function yieldToBrowser() {
+            return new Promise((resolve) => { yieldQueue.push(resolve); yieldChannel.port2.postMessage(0); });
+        }
+        // 占位是一个单独的 HTML 块，后面空一行再接正文；marked 原样输出 HTML 块，连同结尾的两个换行
+        const BATCH_SENTINEL = '<div data-mdr-batch></div>\n\n';
+        function dropBatchSentinel(box) {
+            const s = box.firstChild;
+            if (!(s && s.nodeType === 1 && s.hasAttribute('data-mdr-batch'))) {
+                const stray = box.querySelector(':scope > [data-mdr-batch]');   // 按理不会走到这里
+                if (stray) stray.remove();
+                return;
+            }
+            const t = s.nextSibling;
+            s.remove();
+            // 占位自己带进来的两个换行（跟后面正文自己的空白可能连成了一个文本节点）
+            if (t && t.nodeType === 3 && t.data.startsWith('\n\n')) { t.data = t.data.slice(2); if (!t.data) t.remove(); }
+        }
+        // restore = { pane, top }：渲染完要回到的滚动位置（从编辑页回到阅读页）。不等全部渲染完：
+        // 每次让出之后看一眼，内容一长到够得着就跳过去，之后的内容都挂在下面、不会再把它挤走。
+        // 渲染期间人自己滑过（scrollTop 不再是清空后的 0）就不替他跳了。只在让出之后看：那时浏览器刚排完版，读 scrollHeight 不用现排。
+        async function renderChunked({ pieces, head }, target, stale, restore) {
+            let restorePending = !!restore;
+            const tryRestore = (final) => {
+                if (!restorePending) return;
+                const pane = restore.pane;
+                if (pane.scrollTop !== 0) { restorePending = false; return; }
+                if (final || pane.scrollHeight - pane.clientHeight >= restore.top) { pane.scrollTop = restore.top; restorePending = false; }
+            };
+            const usedSlugs = new Set();
+            let hasMermaid = false, sliceStart = performance.now(), slice = SLICE_MS;
+            // 速度（毫秒/字）开头不知道：第一批只拼 4K 字左右，之后每批按刚量到的速度算；
+            // 用指数滑动平均，一批特别快或特别慢（比如刚好碰上垃圾回收）不至于让下一批大小乱跳
+            let msPerChar = BATCH_MS / 4096;
+            target.textContent = '';
+            // 清空后明确回到 0：后面判断「人滑过没有」以它为准（不置 0 的话，第一批挂上去时浏览器会把旧位置夹到新内容的最大可滚距离，不一定是 0）
+            if (restore) restore.pane.scrollTop = 0;
+            for (let i = 0; i < pieces.length;) {
+                const want = Math.max(1, BATCH_MS / msPerChar);
+                const first = i === 0;
+                let text = pieces[i++];
+                while (i < pieces.length && text.length + pieces[i].length <= want) text += pieces[i++];
+                const t0 = performance.now();
+                const box = document.createElement('div');
+                // 除了第一批，前面都先垫一个占位 div（BATCH_SENTINEL）：DOMPurify 用浏览器的 HTML 解析器解析整段 HTML，
+                // 一段的开头处在「文档开头」状态——开头的 HTML 注释会被放到 <html> 外面、后面紧跟的换行被丢掉，
+                // <meta>、<link> 会被挪进 <head> 直接没了；同样的东西在整篇中间就是普通的正文内容。
+                // 垫上占位以后解析器一上来就在正文中间，跟整篇一次解析时一样（2026-10-30 对比测试查出的）。
+                // 一批开头的空行（空行块，本来什么都不输出）要去掉：不然垫在前面的占位 HTML 块会把它们吞进自己的输出、多出空白
+                box.innerHTML = marked.parse(first ? head + text : BATCH_SENTINEL + head + text.replace(/^(?:[ \t]*\n)+/, ''));
+                if (!first) dropBatchSentinel(box);
+                decorateRendered(box, usedSlugs);
+                if (convertMermaid(box)) hasMermaid = true;
+                const frag = document.createDocumentFragment();
+                while (box.firstChild) frag.appendChild(box.firstChild);
+                target.appendChild(frag);
+                msPerChar = 0.7 * msPerChar + 0.3 * ((performance.now() - t0) / text.length);
+                if (i < pieces.length && performance.now() - sliceStart >= slice) {
+                    const y0 = performance.now();
+                    await yieldToBrowser();
+                    if (stale()) return false;
+                    // 让出这一下浏览器用了多久（排版、绘制、处理点击）。它跟「已经挂上去的内容有多少」成正比——
+                    // 2026-10-30 实测公式文档：1.3 万个元素时约 20 ms，11 万个时约 100 ms。时间片一直 16 ms 的话，
+                    // 越往后越是在等浏览器重排，总时长比一次渲染完还慢一倍。所以下一片至少做这么久的 JS，
+                    // 花在重排上的时间就不超过一半左右；再封顶 MAX_SLICE_MS，免得退回到长时间卡住。
+                    slice = Math.min(MAX_SLICE_MS, Math.max(SLICE_MS, performance.now() - y0));
+                    tryRestore(false);
+                    sliceStart = performance.now();
+                }
+            }
+            if (hasMermaid && !stale()) await runMermaid(Array.from(target.querySelectorAll('.mermaid[data-source]')), stale);
+            if (!stale()) tryRestore(true);
             return !stale();
         }
 
@@ -2391,6 +2646,11 @@
             // 按 raw 在源码里的出现位置定位每个列表项。cursor 是"从哪里开始往后找"的游标，
             // 必须严格随文档顺序推进——否则内容完全相同的两行（判断题这种高度重复的文档里
             // 很常见）会被一起匹配到最前面那一处，行号全部算错。
+            // 第几个字 → 第几行：先记下每个换行符的位置，再二分查找（2026-10-30 改）。
+            // 原来每个列表项都 src.slice(0, idx).match(/\n/g) 从文首数一遍，列表项数 × 全文长度，大文档编辑时是平方级。
+            const newlines = [];
+            for (let i = src.indexOf('\n'); i !== -1; i = src.indexOf('\n', i + 1)) newlines.push(i);
+            const lineOf = (idx) => { let lo = 0, hi = newlines.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (newlines[mid] < idx) lo = mid + 1; else hi = mid; } return lo; };
             function tagList(items, listEl, listOffset) {
                 let cursor = listOffset;
                 items.forEach((item, j) => {
@@ -2399,7 +2659,7 @@
                     if (idx === -1) idx = cursor;
                     const li = listEl.children[j];
                     if (li && li.tagName === 'LI') {
-                        li.dataset.startLine = (src.slice(0, idx).match(/\n/g) || []).length;
+                        li.dataset.startLine = lineOf(idx);
                         // 嵌套列表：item.tokens 里 type==='list' 的那些，按顺序对应这个 li 底下的 ul/ol
                         const nestedEls = Array.from(li.children).filter(c => c.tagName === 'UL' || c.tagName === 'OL');
                         (item.tokens || []).filter(t => t.type === 'list').forEach((nt, k) => {
@@ -2457,9 +2717,38 @@
         // 电脑上目录栏可以收起（记住选择）；文档没有标题时自动收起，阅读区更宽
         let tocHiddenPref = lsGet('mdr-toc-hidden') === '1';
 
+        // 渲染之前猜这篇有没有 1~4 级标题（2026-10-30）。电脑上目录栏一开一关，正文那一栏就变宽变窄，
+        // 目录栏宽度又带 0.3 s 过渡动画，动画每一帧都要按新宽度重排整篇：2.6 MB 的文档渲染完才开目录栏，
+        // 那 0.3 s 里每帧 25 ms 左右（掉到 40 帧上下）。先猜着开好，正文从一开始就按最终宽度排，目录栏也跟正文一起出来。
+        // 猜错（代码块里的 # 注释、--- 分隔线被当成 Setext 标题）只是退回原来的样子：渲染完 generateTOC 按真实结果再开关一次。
+        const HEADING_GUESS_RE = /^ {0,3}#{1,4}(?:[ \t]|$)|^ {0,3}(?:=+|-+)[ \t]*$|<h[1-4][\s>]/im;
+        function guessHasToc(text) { return HEADING_GUESS_RE.test(text); }
+        // 量这台设备上目录条目的真实高度（两种字号各一个），给 CSS 里 content-visibility 当「还没排版时按多高算」。
+        // 估得准，滚动目录栏时条目从「估计高度」变成「真实高度」才不会跳（Safari 没有滚动锚定，估错了会看得出来）。
+        // 字号是写死的 14px / 13px、不随正文字号变，所以一个页面只量一次；目录栏 display:none 时量不到，下次再量。
+        let tocRowsMeasured = false;
+        function measureTocRows() {
+            if (tocRowsMeasured) return;
+            const probe = (cls) => {
+                const a = document.createElement('a'); a.className = 'toc-link ' + cls; a.textContent = '目录 Ag';
+                a.style.contentVisibility = 'visible';
+                tocContent.appendChild(a);
+                // contain-intrinsic-size 指的是内容区（不含上下内边距），所以减掉 padding
+                const cs = getComputedStyle(a);
+                const h = a.getBoundingClientRect().height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth);
+                a.remove();
+                return h;
+            };
+            const big = probe('toc-h2'), small = probe('toc-h3');
+            if (!(big > 0 && small > 0)) return;
+            tocContent.style.setProperty('--toc-row-h', big + 'px');
+            tocContent.style.setProperty('--toc-row-h-small', small + 'px');
+            tocRowsMeasured = true;
+        }
         function generateTOC() {
             tocContent.innerHTML = '';
             tocLinks = [];
+            measureTocRows();
             // 脚注区自带一个读屏用的「脚注」标题（视觉上藏起来了），不进目录
             const headings = Array.from(readerContent.querySelectorAll('h1, h2, h3, h4')).filter(h => !h.closest('.footnotes'));
             hasToc = headings.length > 0;
