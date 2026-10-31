@@ -127,6 +127,30 @@ Setext 标题 ${i}
     let h = '';
     for (let i = 0; h.length < 150 * 1024; i++) h += `${tags[i % tags.length]}\n\n段落 ${i} 一些文字一些文字一些文字。\n\n`;
     docs['html-start'] = h;
+    // ---- 2026-10-31 第一轮 /code-review 查出的几种 ----
+    // $$ 后面跟着含 tab 的空白行
+    let tb = '';
+    for (let i = 0; tb.length < 60 * 1024; i++) tb += `第${i}段\n$$\n\t\nx_${i}=1\n\n$$\n\n`;
+    docs['tab-blank-math'] = tb;
+    // 段落中间开的 <details>、非空元素写成 <div/>、格式标签没闭合
+    let dt = '';
+    for (let i = 0; dt.length < 120 * 1024; i++) {
+        dt += `点这里：<details><summary>第${i}个</summary>\n\n折叠里的段落一\n\n- 折叠里的列表\n\n折叠里的段落二\n</details>\n\n外面的段落 ${i}\n\n`;
+        if (i % 50 === 0) dt += `<div/>\n\n自闭合写法后面的内容 ${i}\n\n</div>\n\n`;
+    }
+    dt += '段落里 <b>没闭合的加粗\n\n后面的段落按 HTML 规则也是粗体\n\n';
+    for (let i = 0; i < 300; i++) dt += `尾段 ${i}\n\n`;
+    docs['inline-container'] = dt;
+    // 开头就是尖括号自动链接 / 邮箱 / 泛型：不能因此整篇不切
+    let al = '<https://example.com> 项目主页\n\n<someone@example.com> 联系\n\nList<T> 和 Map<K, V>\n\n<p>没写结束标签的段落\n\n';
+    for (let i = 0; al.length < 120 * 1024; i++) al += `段落 ${i} 一些文字一些文字。\n\n`;
+    docs['autolink-start'] = al;
+    // 很多引用式链接定义（维基、论文转出来的常见）：切分不能变成平方级、每批不能重解析全部定义
+    let md = '';
+    for (let i = 0; i < 5000; i++) md += `第${i}段 引用 [链接${i}][r${i}] 和 [首页][Home]。\n\n`;
+    for (let i = 0; i < 5000; i++) md += `[r${i}]: https://example.com/${i} "标题${i}"\n`;
+    md += '[home]: https://example.com/\n[HOME]: https://dup.example.com/\n';
+    docs['many-defs'] = md;
     // 小文档：不切，走原来的路
     docs['small'] = '# 小\n\n一段 [x][y]\n\n[y]: https://y.com\n';
     for (const f of (process.env.MDR_BIGDOC_EXTRA || '').split(';').filter(Boolean)) docs['extra:' + path.basename(f)] = fs.readFileSync(f, 'utf8');
@@ -166,8 +190,10 @@ async function renderAll(root, docs) {
             await renderMarkdown(t, readerContent);
             const ms = Math.round(performance.now() - a);
             await new Promise(r => setTimeout(r, 200));
+            const s0 = performance.now();
             const sp = typeof splitForChunkedRender === 'function' ? splitForChunkedRender(stripFrontMatter(t)) : null;
-            window.__res = { html: readerContent.innerHTML, ms, maxTask: Math.max(0, ...__lt), pieces: sp ? sp.pieces.length : 0, pwn: window.__pwn };
+            const splitMs = Math.round(performance.now() - s0);
+            window.__res = { html: readerContent.innerHTML, ms, maxTask: Math.max(0, ...__lt), pieces: sp ? sp.pieces.length : 0, splitMs, pwn: window.__pwn };
         })(); true`);
         for (let k = 0; k < 2400 && !out[name]; k++) { await sleep(250); out[name] = await c.ev('window.__res').catch(() => null); }
         if (!out[name]) throw new Error('渲染超时：' + name);
@@ -193,10 +219,10 @@ async function renderAll(root, docs) {
         const mOld = new marked.Marked({ gfm: true, breaks: true }, { extensions: [oldExt, mathExtension] });
         const mNew = new marked.Marked({ gfm: true, breaks: true }, { extensions: [mathBlockExtension, mathExtension] });
         const pool = ['$$', '$$', '$$', '', '', '', '  ', 'x = 1', 'a', '$', '$$ a $$', '> $$', '>', '> x', '- $$', '- item', '  $$', '    $$', '1. y',
-            '文字 $5 和 $10', '\\\\[', '\\\\]', '# h', '\`\`\`', '---', '$$x$$', 'b $$', '$$ c', '<div>', '</div>', '| a | b |', '|---|---|', '\\t$$\\t'];
+            '文字 $5 和 $10', '\\\\[', '\\\\]', '# h', '\`\`\`', '---', '$$x$$', 'b $$', '$$ c', '<div>', '</div>', '| a | b |', '|---|---|', '\\t$$\\t', '\\t', ' \\t ', '\\t\\t'];
         let seed = 12345; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
         let bad = 0, firstBad = null;
-        for (let k = 0; k < 3000; k++) {
+        for (let k = 0; k < 6000; k++) {
             const lines = []; const len = 2 + rnd(14);
             for (let i = 0; i < len; i++) lines.push(pool[rnd(pool.length)]);
             const s = lines.join('\\n') + (rnd(2) ? '\\n' : '');
@@ -230,9 +256,86 @@ async function renderAll(root, docs) {
         })(); true`);
         for (let k = 0; k < 1200 && !editBack; k++) { await sleep(250); editBack = await c.ev("window.__eb").catch(() => null); }
     }
+    // 分块渲染的随机对比：拿各种「切开就可能出错」的行随机拼成大文档，分块渲染的结果必须跟整篇一次渲染逐字相同。
+    // 整篇那一边照 renderMarkdown 不分块时的步骤做（marked.parse + decorateRendered + convertMermaid）。
+    let chunkFuzz = null;
+    if (editBack) {
+        await c.ev(`window.__cf = null; (async () => {
+            const pool = ['', '', '', '', '段落文字 [链][a] 和 [b]', '第二行接着写', '# 标题', '标题二', '---', '===', '- 列表项', '  - 嵌套', '1. 有序', '3. 松散',
+                '    缩进代码', '\`\`\`', '\`\`\`js', 'code()', '$$', '\\t', ' \\t ', 'x^2', '$a$ 行内', '> 引用', '>', '> [!NOTE]', '| a | b |', '|---|---|', '| 1 | 2 |',
+                '<details>', '<summary>s</summary>', '</details>', '<div>', '</div>', '<div/>', '点这里：<details>', '<b>粗', '</b>', '<!-- 注释 -->', '<p>', '<https://x.com>',
+                '</details>', '</details>', '</div>', '</div>', '</b>', '[a]: https://a.com', '[b]: <https://b.com> "t"', '[A]: https://dup.com', '> [c]: https://c.com', '- [d]: https://d.com', '[c][] 和 [d]', '***', '<meta name=x>', '<br>', 'Setext', '<table><tr><td>x</td></tr></table>'];
+            // mulberry32：32 位整数运算、不丢精度（第一版用 seed * 1103515245 的浮点乘法，换种子序列也一样，等于没换）
+            let seed = ${+(process.env.MDR_CHUNKFUZZ_SEED || 777)} >>> 0;
+            const rnd = n => { seed = (seed + 0x6D2B79F5) >>> 0; let x = seed; x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return (((x ^ (x >>> 14)) >>> 0) % n); };
+            const whole = (t) => { const d = document.createElement('div'); d.innerHTML = marked.parse(t); decorateRendered(d, new Set()); convertMermaid(d); return d.innerHTML; };
+            let bad = 0, cut = 0, firstBad = null;
+            for (let k = 0; k < ${+(process.env.MDR_CHUNKFUZZ_N || 60)}; k++) {
+                const lines = []; let len = 0;
+                while (len < 36 * 1024) { const l = pool[rnd(pool.length)]; lines.push(l); len += l.length + 1; }
+                const t = lines.join('\\n') + '\\n';
+                const sp = splitForChunkedRender(t);
+                if (!sp) continue;
+                cut++;
+                const box = document.createElement('div');
+                await renderChunked(sp, box, () => false, null, true);
+                const a = whole(t), b = box.innerHTML;
+                if (a !== b) { bad++; if (!firstBad) { let i = 0; while (a[i] === b[i]) i++; firstBad = { at: i, whole: a.slice(Math.max(0, i - 200), i + 150), chunked: b.slice(Math.max(0, i - 200), i + 150), src: t }; } }
+            }
+            window.__cf = { bad, cut, firstBad };
+        })(); true`);
+        for (let k = 0; k < 2400 && !chunkFuzz; k++) { await sleep(250); chunkFuzz = await c.ev('window.__cf').catch(() => null); }
+    }
+    // 第一轮审查的另外几条：离开阅读页渲染作废、边出边读的位置会记下、猜目录、另一个标签页改了正在看的这篇
+    let review1 = null;
+    if (editBack) {
+        await c.ev(`window.__r1 = null; (async () => {
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const t = await (await fetch('/__doc/mixed')).text();
+            const db = { folders: [{ id: 'root', name: '默认文件夹', isOpen: true }], files: [{ id: 'big2', title: '大文档2', content: t, timestamp: Date.now(), isPinned: false, folderId: 'root' }] };
+            localStorage.setItem('md-pro-db', JSON.stringify(db)); localStorage.removeItem('mdr-read-pos');
+            const r = {};
+            // ① 第一屏一出就去编辑页：阅读区不再接着长
+            await switchState('home'); readerContent.textContent = '';   // 清掉上一个用例留下的正文，免得被它骗过
+            const p1 = openDoc('big2');
+            for (let k = 0; k < 2000 && !(currentState === 'read' && readerContent.children.length >= 5); k++) await sleep(2);
+            r.leftMidRender = !document.querySelector('#toc-content .toc-link');
+            await switchState('edit');
+            const n1 = readerContent.children.length; await sleep(1500);
+            r.staleOnLeave = { before: n1, after: readerContent.children.length };
+            await p1.catch(() => {});
+            // ② 渲染中往下读，渲染完回首页：位置记下了
+            await switchState('home'); readerContent.textContent = '';
+            const p2 = openDoc('big2');
+            for (let k = 0; k < 2000 && !(currentState === 'read' && readerContent.children.length >= 200); k++) await sleep(2);
+            r.scrolledMidRender = !document.querySelector('#toc-content .toc-link');
+            vRead.scrollTop = 3000;
+            await p2; for (let k = 0; k < 600 && !document.querySelector('#toc-content .toc-link'); k++) await sleep(50);
+            await sleep(400);
+            await switchState('home');
+            const pos = JSON.parse(localStorage.getItem('mdr-read-pos') || '{}').big2;
+            r.posSaved = !!(pos && pos.r > 0);
+            // ③ 猜目录
+            r.guess = [guessHasToc('---\\ntitle: x\\n---\\n正文\\n\\n***\\n'), guessHasToc('正文\\n\\n---\\n\\n正文'), guessHasToc('标题\\n---\\n'), guessHasToc('# 标题'), guessHasToc('---\\ntitle: x\\n---\\n## 有')];
+            // ④ 另一个标签页改了正在看的这篇：不卡、换上后还在原位
+            await openDoc('big2'); for (let k = 0; k < 600 && !document.querySelector('#toc-content .toc-link'); k++) await sleep(50);
+            await sleep(300);
+            vRead.scrollTop = 20000; await sleep(200);
+            const before = vRead.scrollTop;
+            db.files[0].content = t.replace('第 0 章', '第 0 章（已改）');
+            localStorage.setItem('md-pro-db', JSON.stringify(db));
+            __lt.length = 0;
+            onExternalDBChange();
+            for (let k = 0; k < 600 && !readerContent.textContent.includes('（已改）'); k++) await sleep(50);
+            await sleep(500);
+            r.inPlace = { changed: readerContent.textContent.includes('（已改）'), before, after: vRead.scrollTop, maxTask: Math.max(0, ...__lt) };
+            window.__r1 = r;
+        })(); true`);
+        for (let k = 0; k < 1200 && !review1; k++) { await sleep(250); review1 = await c.ev('window.__r1').catch(() => null); }
+    }
     const errors = c.errors.slice();
     c.close(); srv.close();
-    return { out, errors, fuzz, editBack };
+    return { out, errors, fuzz, editBack, review1, chunkFuzz };
 }
 
 (async () => {
@@ -258,13 +361,31 @@ async function renderAll(root, docs) {
         check(b.pwn === undefined, `${name} 里夹带的脚本没有执行`);
     }
     check(B.out['mixed'].pieces > 1 && B.out['noblank'].pieces > 1 && B.out['math'].pieces > 1 && B.out['ref-dup'].pieces > 1 && B.out['html-start'].pieces > 1, '该切的文档确实切了');
-    check(B.out['ref-nested'].pieces === 0 && B.out['small'].pieces === 0, '引用块里有链接定义的、小文档不切');
-    check(B.fuzz && B.fuzz.bad === 0, '$$ 块公式 start() 新旧写法 3000 份随机文档输出逐字相同' + (B.fuzz && B.fuzz.firstBad ? '\n    ' + JSON.stringify(B.fuzz.firstBad) : ''));
+    check(B.out['small'].pieces === 0, '小文档不切');
+    check(B.out['ref-nested'].pieces > 1, '链接定义写在引用块里的也照样切（定义按 marked 登记的链接表补） ' + B.out['ref-nested'].pieces);
+    check(B.fuzz && B.fuzz.bad === 0, '$$ 块公式 start() 新旧写法 6000 份随机文档（含 tab 空白行）输出逐字相同' + (B.fuzz && B.fuzz.firstBad ? '\n    ' + JSON.stringify(B.fuzz.firstBad) : ''));
     const eb = B.editBack || {};
     check(eb.plain && Math.abs(eb.plain.end - eb.plain.want) < 2 && eb.plain.reachedWhileRendering,
         '从编辑页回阅读页：渲染还没完就回到原位，渲染完还在原位 ' + JSON.stringify(eb.plain));
     check(eb.userScrolled && Math.abs(eb.userScrolled.end - 400) < 2,
         '从编辑页回阅读页：渲染中人自己滑到别处，渲染完不被拽回去 ' + JSON.stringify(eb.userScrolled));
+    const cf = B.chunkFuzz || {};
+    if (cf.firstBad) {   // 出错的那份原文存下来复现用（系统临时目录，不进仓库）
+        const f = path.join(os.tmpdir(), 'mdr-chunkfuzz-bad-' + process.pid + '.md');
+        fs.writeFileSync(f, cf.firstBad.src); delete cf.firstBad.src; cf.firstBad.savedTo = f;
+    }
+    check(cf.cut >= (+(process.env.MDR_CHUNKFUZZ_N || 60)) / 2 && cf.bad === 0, `随机拼的大文档：${cf.cut} 份切了块，分块渲染跟整篇渲染逐字相同（${cf.bad} 份不同）` + (cf.firstBad ? '\n    ' + JSON.stringify(cf.firstBad) : ''));
+    const r1 = B.review1 || {};
+    check(B.out['autolink-start'].pieces > 1, '开头是 <https://…>、邮箱、<T>、<p> 的文档照样切 ' + B.out['autolink-start'].pieces);
+    check(B.out['many-defs'].pieces > 1 && B.out['many-defs'].splitMs < 300, `5000 个链接定义：切分 ${B.out['many-defs'].splitMs}ms < 300ms`);
+    check(B.out['many-defs'].ms < 8000, `5000 个链接定义：全部渲染完 ${B.out['many-defs'].ms}ms < 8000ms`);
+    check(r1.leftMidRender && r1.staleOnLeave && r1.staleOnLeave.after === r1.staleOnLeave.before, '第一屏一出就去编辑页：阅读区的分块渲染停下 ' + JSON.stringify([r1.leftMidRender, r1.staleOnLeave]));
+    check(r1.scrolledMidRender && r1.posSaved === true, '渲染过程中往下读、渲染完离开：读到的位置记下了');
+    check(JSON.stringify(r1.guess) === JSON.stringify([false, false, true, true, true]), '猜目录：front matter、分隔线不算，下划线式标题、# 标题算 ' + JSON.stringify(r1.guess));
+    // 已知局限（PROJECT_STATUS 第 17 条）：解析在页面外分块做、不卡，但换上新内容那一下浏览器要整篇排一次版，
+    // 这份公式密集的语料约 1 秒（旧版整篇解析 + 排版约 12 秒）。2000 ms 是防退步的护栏，不是「不卡」的标准
+    check(r1.inPlace && r1.inPlace.changed && Math.abs(r1.inPlace.after - r1.inPlace.before) < 2 && r1.inPlace.maxTask <= 2000,
+        '另一个标签页改了正在看的大文档：换上新内容、位置不动，最长一次任务 ≤ 2000ms（换上那一下要整篇排版，已知局限） ' + JSON.stringify(r1.inPlace));
     check(B.errors.length === 0, '新版页面没有报错 ' + JSON.stringify(B.errors));
     console.log(fail ? `\n${fail} 条没过` : '\n全部通过');
     process.exit(fail ? 1 : 0);
