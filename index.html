@@ -1304,7 +1304,7 @@
                 // 人可能在后面几块还没出来时就已经往下读了，渲染完再回顶部会把人拽回去。
                 const backToEditSpot = sameDoc && prevState === 'edit';
                 const renderStartedAt = performance.now();
-                if (!backToEditSpot) vRead.scrollTop = 0;
+                if (!backToEditSpot) setReadScrollTop(vRead, 0);
                 // 渲染之前先猜这篇有没有目录，把电脑上的目录栏先开 / 关到位（见 guessHasToc）；旧目录先撤掉，免得点到上一篇的标题
                 tocContent.innerHTML = ''; tocLinks = [];
                 hasToc = guessHasToc(currentFile.content);
@@ -2395,7 +2395,7 @@
                 while (off.firstChild) frag.appendChild(off.firstChild);
                 const keep = opts.inPlace.pane.scrollTop;   // 换上那一刻的位置：渲染期间人可能还在旧内容上滑
                 target.replaceChildren(frag);
-                opts.inPlace.pane.scrollTop = keep;
+                setReadScrollTop(opts.inPlace.pane, keep);
                 const graphs = Array.from(target.querySelectorAll('.mermaid[data-source]'));
                 if (graphs.length && !stale()) await runMermaid(graphs, stale);
                 return !stale();
@@ -2407,7 +2407,7 @@
             const blocks = markBlocksOut;
             const keepTop = opts.inPlace ? opts.inPlace.pane.scrollTop : null;
             target.innerHTML = html;
-            if (keepTop !== null) opts.inPlace.pane.scrollTop = keepTop;
+            if (keepTop !== null) setReadScrollTop(opts.inPlace.pane, keepTop);
 
             // 2026-08-02 用户实测反馈"左边点光标右边定位非常不精准"：只给顶层块打标粒度太粗，
             // 一个章节的十几道题是一个列表、也就是一个块。所以列表项、嵌套列表项、表格行各自
@@ -2418,7 +2418,7 @@
             if (isPreview) lastRenderCost = performance.now() - t0;
 
             if (convertMermaid(target) && !stale()) await runMermaid(Array.from(target.querySelectorAll('.mermaid[data-source]')), stale);
-            if (opts.restore && !stale()) opts.restore.pane.scrollTop = opts.restore.top;
+            if (opts.restore && !stale()) setReadScrollTop(opts.restore.pane, opts.restore.top);
             return !stale();
         }
 
@@ -2550,9 +2550,12 @@
         // head 是每批开头要补上的链接定义（没有就是空串）。不切时返回 null。
         function splitForChunkedRender(body) {
             if (body.length < MIN_CHUNKED_CHARS) return null;
-            // 脚注定义在哪都算（不只顶格）：写在引用块、列表里的 `> [^1]: …` 原来漏了，被当成链接定义补到每一批开头，
-            // 每批各冒出一个脚注区（第二轮审查查出）。宁可多认几个不切，也不能切错
-            if (/\[\^[^\]\n]+\]:/.test(body)) return null;
+            // 脚注定义：行首（前面可以有引用块的 > 和列表标记）出现 [^名字]: 就不切。
+            // 写在引用块、列表里的 `> [^1]: …` 第一版漏了，被当成链接定义补到每一批开头、每批各冒出一个脚注区（第二轮审查查出）；
+            // 第二版改成「文中任何位置」，代码里的 /[^a-z]:/ 也算，技术文档整篇不切（第三轮审查查出）。
+            // 下面分完词还有一道：以 marked 登记的链接表为准（见 defs 那里）
+            // 引用块和列表可以任意顺序套（`1. > [^1]: …`）。下面链接表那道兜不住这种：定义内容有空格时不是合法的链接定义，不会登记
+            if (/^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[\^[^\]\n]+\]:/m.test(body)) return null;
             // 跟编辑页目录的 tocMarked 一样用单独的实例，只带会影响「块怎么切」的公式扩展（没有自己的状态）和探针。
             // 不能用全局 marked 的分词：脚注扩展把状态存在自己身上，只有完整的 marked.parse 才复位（见 sourceHeadings 的说明）。
             // 探针放最后：marked 把后注册的块级扩展排在前面先问，探针得排第一个才每块都问得到。
@@ -2575,6 +2578,8 @@
             // 同名的只登记第一条（CommonMark），按 href + title 对上被登记的那条。
             // 写在列表、引用块里的定义一样登记在这张全局表里，所以照样能补（第一版遇到这种整篇不切）。
             const reg = lexer.tokens.links;
+            // 切分用的实例没装脚注扩展，脚注定义会被当成名字以 ^ 开头的链接定义登记下来（代码块里的不会）。有就不切
+            if (Object.keys(reg).some(k => k.charCodeAt(0) === 94)) return null;
             const defs = new Map();
             for (const t of defTokens) {
                 const r = reg[t.tag];
@@ -2678,15 +2683,16 @@
         }
         // restore = { pane, top }：渲染完要回到的滚动位置（从编辑页回到阅读页）。不等全部渲染完：
         // 每次让出之后看一眼，内容一长到够得着就跳过去，之后的内容都挂在下面、不会再把它挤走。
-        // 渲染期间人自己滑过（scrollTop 不再是清空后的 0）就不替他跳了。只在让出之后看：那时浏览器刚排完版，读 scrollHeight 不用现排。
+        // 渲染期间人自己滑过（userScrolledReadSince）就不替他跳了。只在让出之后看：那时浏览器刚排完版，读 scrollHeight 不用现排。
         // skipMermaid：渲染到页面外的容器里时先不画图（Mermaid 要量尺寸，得挂上页面再画），由调用方换上之后再画
         async function renderChunked({ pieces, defs }, target, stale, restore, skipMermaid) {
             let restorePending = !!restore;
+            const startedAt = performance.now();
             const tryRestore = (final) => {
                 if (!restorePending) return;
                 const pane = restore.pane;
-                if (pane.scrollTop !== 0) { restorePending = false; return; }
-                if (final || pane.scrollHeight - pane.clientHeight >= restore.top) { pane.scrollTop = restore.top; restorePending = false; }
+                if (userScrolledReadSince(startedAt)) { restorePending = false; return; }   // 人自己滑过了，不替他跳
+                if (final || pane.scrollHeight - pane.clientHeight >= restore.top) { setReadScrollTop(pane, restore.top); restorePending = false; }
             };
             const usedSlugs = new Set();
             let hasMermaid = false, sliceStart = performance.now(), slice = SLICE_MS;
@@ -2694,10 +2700,10 @@
             // 用指数滑动平均，一批特别快或特别慢（比如刚好碰上垃圾回收）不至于让下一批大小乱跳
             let msPerChar = BATCH_MS / 4096;
             target.textContent = '';
-            // 清空后明确回到 0：后面判断「人滑过没有」以它为准（不置 0 的话，第一批挂上去时浏览器会把旧位置夹到新内容的最大可滚距离，不一定是 0）
-            if (restore) restore.pane.scrollTop = 0;
+            // 清空后明确回到 0（经 setReadScrollTop，不算人滚）：不置 0 的话，第一批挂上去时浏览器会把旧位置夹到新内容的最大可滚距离，不一定是 0
+            if (restore) setReadScrollTop(restore.pane, 0);
             // 还没取走的片一共多少字：开头算一次，取一片减一片（不在每次并批时从头加一遍）
-            let restLen = 0;
+            let restLen = 0, batches = 0, retries = 0, maxBatch = { ms: 0 };
             for (const p of pieces) restLen += p.length;
             for (let i = 0; i < pieces.length;) {
                 const want = Math.max(1, BATCH_MS / msPerChar);
@@ -2706,7 +2712,7 @@
                 while (i < pieces.length && text.length + pieces[i].length <= want) text += pieces[i++];
                 restLen -= text.length;
                 const t0 = performance.now();
-                let head, box, parsed = 0;
+                let head, box, parsed = 0, yielded = 0;
                 for (;;) {
                     head = defsHeadFor(text, defs);
                     box = document.createElement('div');
@@ -2723,23 +2729,34 @@
                     if (last || takeBatchProbe(box)) break;
                     // 切口在没闭合的元素里：至少再并进跟现在一样多的内容重来（翻倍，最坏总共多解析一倍左右）。
                     // 并进来以后会超过剩下的一半，就直接把剩下的全拿上，省得最后再白做一遍。
-                    // 重来之前先让出主线程（第二轮审查查出：原来翻倍重试全在一个任务里，中间不让出）。
+                    // 重来之前时间片用完了就先让出主线程（第二轮审查查出：原来翻倍重试全在一个任务里，中间不让出）。
                     // 已知局限：文档开头附近有一个一直没闭合的 <font>、<b>、<details>，从那里往后就只能一次做完，跟改之前一样卡。
-                    const before = text.length, goal = before * 2;
-                    if (goal - before >= restLen / 2) while (i < pieces.length) text += pieces[i++];
-                    else while (i < pieces.length && text.length < goal) text += pieces[i++];
+                    retries++;
+                    // 这一批已经有剩下的一半那么大：直接全拿上；否则翻倍
+                    const before = text.length;
+                    if (before >= restLen / 2) while (i < pieces.length) text += pieces[i++];
+                    else while (i < pieces.length && text.length < before * 2) text += pieces[i++];
                     restLen -= text.length - before;
-                    await yieldToBrowser();
-                    if (stale()) return false;
-                    sliceStart = performance.now();
+                    // 跟正常路径一样，时间片用完了才让出（每让出一次浏览器就要重排一遍已经挂上去的内容，第三轮审查查出这里多让了）；
+                    // 让出那段时间是浏览器在排版，不算这一批的解析，从测速里扣掉
+                    if (performance.now() - sliceStart >= slice) {
+                        const y0 = performance.now();
+                        await yieldToBrowser();
+                        if (stale()) return false;
+                        yielded += performance.now() - y0;
+                        sliceStart = performance.now();
+                    }
                 }
                 decorateRendered(box, usedSlugs);
                 if (convertMermaid(box)) hasMermaid = true;
                 const frag = document.createDocumentFragment();
                 while (box.firstChild) frag.appendChild(box.firstChild);
                 target.appendChild(frag);
+                batches++;
+                const batchMs = performance.now() - t0 - yielded;
+                if (batchMs > maxBatch.ms) maxBatch = { ms: Math.round(batchMs), chars: parsed, text: text.length };
                 // 补上的定义、并批重来那几遍都是真花掉的，按实际解析的字数算，测出来的速度才是真的
-                msPerChar = 0.7 * msPerChar + 0.3 * ((performance.now() - t0) / parsed);
+                msPerChar = 0.7 * msPerChar + 0.3 * ((performance.now() - t0 - yielded) / parsed);
                 if (i < pieces.length && performance.now() - sliceStart >= slice) {
                     const y0 = performance.now();
                     await yieldToBrowser();
@@ -2753,6 +2770,7 @@
                     sliceStart = performance.now();
                 }
             }
+            renderChunked.lastStats = { batches, retries, maxBatch };   // 给测试看：挂上去几批、重来了几次、最慢的一批
             if (hasMermaid && !skipMermaid && !stale()) await runMermaid(Array.from(target.querySelectorAll('.mermaid[data-source]')), stale);
             if (!stale()) tryRestore(true);
             return !stale();
@@ -2913,7 +2931,7 @@
             if (!hasToc) tocContent.innerHTML = '<div class="toc-empty">暂无目录</div>';
             headings.forEach(h => {
                 const link = document.createElement('a'); link.href = `#${h.id}`; link.className = `toc-link toc-${h.tagName.toLowerCase()}`; link.textContent = h.textContent;
-                link.onclick = (e) => { e.preventDefault(); markReadScrollInput(); scrollToInPane(h, vRead); if (isMobileWidth()) closeTocMobile(); };
+                link.onclick = (e) => { e.preventDefault(); scrollToInPane(h, vRead); if (isMobileWidth()) closeTocMobile(); };
                 tocContent.appendChild(link);
                 tocLinks.push({ h, link });
             });
@@ -3155,18 +3173,25 @@
             if (previewVisible()) { if (previewDirty) flushPreview(); else scrollPreviewToCursor(); }
         }
 
-        // 用户最后一次「让阅读区滚动的操作」是什么时候：滚轮、触摸、按下滚动条、翻页键、点目录。
-        // 程序自己设 scrollTop 不算——渲染期间判断「人滑过没有」靠这个，不靠拿 scrollTop 跟预期值比。
-        let lastReadScrollInput = -Infinity;
-        const markReadScrollInput = () => { lastReadScrollInput = performance.now(); };
-        ['wheel', 'touchstart', 'pointerdown'].forEach(t => vRead.addEventListener(t, markReadScrollInput, { passive: true }));
-        document.addEventListener('keydown', (e) => {
-            if (currentState === 'read' && /^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End| )$/.test(e.key)) markReadScrollInput();
-        });
-        function userScrolledReadSince(t) { return lastReadScrollInput >= t; }
+        // 阅读区「不是程序自己滚的」最后一次滚动是什么时候——渲染期间判断「人滑过没有」靠它。
+        // 反过来标：程序设滚动位置一律走 setReadScrollTop，记下设成了多少；滚动事件里位置跟它对不上，就是别的来源滚的
+        // （人滑、拖滚动条、翻页键、双击标题回顶部、点目录、页内查找、辅助工具……不管哪种输入）。
+        // 第二版是反过来列举输入事件（滚轮、触摸、按键），点一下没滚也算滚、在搜索框里打空格也算、双击标题又漏掉（第三轮审查查出）。
+        // 差 1px 以内算同一个位置：设成小数时读回来会取整。内容清空时浏览器把位置夹到 0，紧接着程序也设 0，那次事件读到的也对得上。
+        let lastReadScrollByOther = -Infinity, progReadTop = null;
+        function setReadScrollTop(pane, top) {
+            pane.scrollTop = top;
+            if (pane === vRead) progReadTop = vRead.scrollTop;
+        }
+        // 滚动事件要到下一帧才发，让出主线程后回来可能还没发；只看事件的话，人刚滑的那一下会被恢复位置盖掉（复测抓到），所以这里当场也比一次
+        function noteReadScrollByOther() {
+            if (progReadTop === null || Math.abs(vRead.scrollTop - progReadTop) > 1) { lastReadScrollByOther = performance.now(); progReadTop = null; }
+        }
+        function userScrolledReadSince(t) { if (progReadTop !== null) noteReadScrollByOther(); return lastReadScrollByOther >= t; }
 
         let tocRaf = 0;
         vRead.addEventListener('scroll', () => {
+            noteReadScrollByOther();
             if (currentState !== 'read') return;
             if (!tocRaf) tocRaf = requestAnimationFrame(() => { tocRaf = 0; updateTocActive(); });
             if (!posSaveEnabled) return;
