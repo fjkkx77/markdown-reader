@@ -131,6 +131,7 @@
         .file-title-display:active { opacity: 0.4; }
 
         .hidden { display: none !important; }
+        .doc-loading { padding: 48px 16px; text-align: center; color: var(--text-secondary); font-size: 15px; }
 
         /* ================= 3. 布局与绝对滚动层 ================= */
         .app-container { flex-grow: 1; position: relative; display: flex; overflow: hidden; }
@@ -1309,10 +1310,25 @@
                 tocContent.innerHTML = ''; tocLinks = [];
                 hasToc = guessHasToc(currentFile.content);
                 updateTocLayout();
+                // 大文档：先让人看到点击有反应（侧边栏收起、显示「正在打开」），画出来了再开始重活。
+                // 切分和第一批渲染是同步的，不先画一帧的话，慢手机上连侧边栏都关不上，看起来像死机（2026-11-01 iPhone XS 反馈）
+                const openStart = performance.now(), openId = currentFile.id, openBig = !backToEditSpot && currentFile.content.length >= MIN_CHUNKED_CHARS;
+                if (openBig) {
+                    renderChunked.firstAt = 0;
+                    renderSeqs.set(readerContent, (renderSeqs.get(readerContent) || 0) + 1);   // 上一篇还在分块渲染的话，这里就让它作废，不等下面这一帧
+                    readerContent.innerHTML = '<div class="doc-loading">正在打开…</div>';
+                    setReadScrollTop(vRead, 0);   // 内容变短，位置被夹到 0；标成程序改的，不算人滑过
+                    await nextPaint();
+                    if (currentState !== 'read' || !currentFile || currentFile.id !== openId) return;
+                }
                 // 从编辑页回来：回到刚才读到的位置。分块渲染时，内容一长到够得着那里就跳过去（不等全部渲染完），见 renderChunked
                 if (!(await renderMarkdown(currentFile.content, readerContent, backToEditSpot ? { restore: { pane: vRead, top: lastReadScroll } } : {}))) return;
                 if (currentState !== 'read') return;
                 generateTOC();
+                if (openBig) {
+                    const first = renderChunked.firstAt ? renderChunked.firstAt - openStart : performance.now() - openStart;
+                    lsSet('mdr-open-stats', JSON.stringify({ first: Math.round(first), done: Math.round(performance.now() - openStart) }));
+                }
                 if (!backToEditSpot) offerResume();
                 updateTocActive();
                 enablePosSaveSoon();
@@ -2236,11 +2252,21 @@
             const count = getDB().files.length;
             showActionMenu([
                 { text: `共 ${count} 篇 · ` + (last ? `上次导出：${fmtTime(Number(last))}` : '还没导出过'), isTitle: true },
+                { text: openStatsLine(), isTitle: true },
                 { text: '导出全部文档（备份文件）', icon: 'fas fa-file-export', action: () => exportAll() },
                 { text: '从备份文件恢复', icon: 'fas fa-file-import', action: () => fileRestoreInput.click() },
                 { text: '为什么要备份', icon: 'fas fa-circle-info', action: () => showAlert('为什么要备份', '文档只存在这个浏览器里：换手机、清除浏览器数据都会丢。\niPhone 的 Safari 在你连续 7 个使用 Safari 的日子里都没打开过本站时，会自动清空本站数据。\n把本站「添加到主屏幕」再用，可以避开这条自动清理；定期导出一份备份最保险。') }
             ]);
         };
+        // 版本和最近一次打开大文档的耗时：真机上排查「是不是还在跑旧版、到底卡在哪一段」，不用连电脑
+        function openStatsLine() {
+            let line = '版本 ' + APP_BUILD;
+            try {
+                const o = JSON.parse(lsGet('mdr-open-stats') || 'null');
+                if (o) line += ` · 上次打开大文档：第一屏 ${(o.first / 1000).toFixed(1)} 秒，全部 ${(o.done / 1000).toFixed(1)} 秒`;
+            } catch (_) {}
+            return line;
+        }
         function exportAll() {
             const db = getDB();
             const payload = { app: 'markdown-reader', format: 1, exportedAt: new Date().toISOString(), db };
@@ -2514,11 +2540,13 @@
         // 每块多大不写死：同样 16K 字，纯文字解析 + 净化约 5 ms，满是公式的要 500 ms（KaTeX 排版慢几十倍，2026-10-30 实测）。
         // 所以先在「每一个能切的地方」都切开（pieces），渲染时再按刚才实测的速度（毫秒/字）决定下一批拼几块，
         // 让每一批大约 BATCH_MS；一个时间片满 SLICE_MS 就让出一帧。
-        // SLICE_MS：浏览器把超过 50 ms 的任务算「长任务」（W3C Long Tasks 规范）。一个时间片里除了这里的 JS，
-        // 还有挂上去之后的样式计算和排版，所以 JS 只占三分之一左右。
-        // MAX_SLICE_MS：一个时间片最长多久。150 ms 是我定的上限、没有官方出处；参照的是 RAIL 模型
-        // 「对输入 100 ms 内给出可见响应」——再长就退回成卡。时间片跟着实测的重排时间往上涨，到这里为止。
-        const SLICE_MS = 16, BATCH_MS = 8, MAX_SLICE_MS = 150;
+        // SLICE_MS：解析在页面外，让出很便宜，所以时间片固定。浏览器把超过 50 ms 的任务算「长任务」（W3C Long Tasks 规范），取 40 ms 留点余量。
+        // 2026-11-02 实测 2.5 MB 文档：16 ms 总时长多约 0.6 秒，40 ms 总时长和最长任务都接近上一版；原来按重排时间放大到 150 ms，最长任务 500 ms。
+        // MAX_BATCH_MS：批下限 MIN_BATCH_CHARS 最多把一批撑到多久。80 ms 是实测定的、没有官方出处：150 ms 时公式文档的长任务到 450 ms，普通文档在慢设备上切太碎的问题 80 ms 也挡得住。
+        const SLICE_MS = 40, BATCH_MS = 8, MAX_BATCH_MS = 80;
+        let MIN_BATCH_CHARS = 16 * 1024;
+        const MAX_FLUSH_CHARS = 64 * 1024;   // 一次最多挂这么多。加了等帧之后 64K 比 128K 总时长和最长任务都好（2026-11-02 实测）
+        const APP_BUILD = '2026-11-02a';   // 改 index.html 上线时手动改，真机靠它认版本
         const MIN_CHUNKED_CHARS = 32 * 1024;
         let blockLexMarked = null;
         // 「探针」：一个永远不匹配的块级扩展。marked 每认一个块之前都先问一遍块级扩展（会把剩下的原文和正在填的 token 数组传进来），
@@ -2622,12 +2650,34 @@
             for (const k of used) { const raw = defs.get(k); if (raw !== undefined && !/[\[\]\\]/.test(k)) out.push(raw); }
             return out.length ? out.join('\n') + '\n\n' : '';
         }
-        // 让出主线程：把后面的活排成一个新任务。按 HTML 规范的事件循环，两个任务之间浏览器会先处理排着的点击、滚动，
-        // 到了该出帧的时候也会先画一帧，所以不用专门等下一帧（原来用 requestAnimationFrame 等，JS 加排版一过 16 ms
-        // 就错过这一帧、白等一整帧，实测总时长翻倍）。MessageChannel 不像 setTimeout 连着用会被压到至少 4 ms。
+        // 让出主线程：把后面的活排成一个新任务。两个任务之间浏览器通常会处理排着的点击、滚动，到了该出帧的时候也会画一帧，
+        // 所以平时不专门等下一帧（原来用 requestAnimationFrame 等，JS 加排版一过 16 ms 就错过这一帧、白等一整帧，实测总时长翻倍）。MessageChannel 不像 setTimeout 连着用会被压到至少 4 ms。
         const yieldChannel = new MessageChannel(), yieldQueue = [];
         yieldChannel.port1.onmessage = () => { const r = yieldQueue.shift(); if (r) r(); };
+        // 但规范其实没有保证「两个任务之间一定出帧」：什么时候画由浏览器决定。上面只在电脑上量过。
+        // iPhone XS 反馈从点开到看见内容整整冻住 1 分 50 秒（2026-11-01），连侧边栏都没关上，所以加一道保底：
+        // 让出过、还超过 MAX_NO_PAINT_MS 没出过帧，就真的等一帧。只看「让出之后帧来没来」，自己跑得久不算。
+        const MAX_NO_PAINT_MS = 100;
+        let lastFrameAt = 0, lastYieldAt = 0, frameArmed = false;
+        function armFrameWatch() {
+            if (frameArmed) return;
+            frameArmed = true;
+            requestAnimationFrame(() => { frameArmed = false; lastFrameAt = performance.now(); });
+        }
+        // 等到内容真的画出来：rAF 在绘制之前跑，所以要再排一个任务才算画完。页面在后台时 rAF 不跑，有超时兜底
+        function nextPaint() {
+            return new Promise((resolve) => {
+                let done = false;
+                const finish = () => { if (done) return; done = true; lastFrameAt = performance.now(); resolve(); };
+                requestAnimationFrame(() => { yieldQueue.push(finish); yieldChannel.port2.postMessage(0); });
+                setTimeout(finish, 300);
+            });
+        }
         function yieldToBrowser() {
+            armFrameWatch();
+            const now = performance.now(), starved = !document.hidden && lastFrameAt && lastFrameAt < lastYieldAt && now - lastFrameAt > MAX_NO_PAINT_MS;
+            lastYieldAt = now;
+            if (starved) return nextPaint();
             return new Promise((resolve) => { yieldQueue.push(resolve); yieldChannel.port2.postMessage(0); });
         }
         // 占位是一个单独的 HTML 块，后面空一行再接正文；marked 原样输出 HTML 块，连同结尾的两个换行
@@ -2695,7 +2745,7 @@
                 if (final || pane.scrollHeight - pane.clientHeight >= restore.top) { setReadScrollTop(pane, restore.top); restorePending = false; }
             };
             const usedSlugs = new Set();
-            let hasMermaid = false, sliceStart = performance.now(), slice = SLICE_MS;
+            let hasMermaid = false, sliceStart = performance.now();
             // 速度（毫秒/字）开头不知道：第一批只拼 4K 字左右，之后每批按刚量到的速度算；
             // 用指数滑动平均，一批特别快或特别慢（比如刚好碰上垃圾回收）不至于让下一批大小乱跳
             let msPerChar = BATCH_MS / 4096;
@@ -2703,11 +2753,45 @@
             // 清空后明确回到 0（经 setReadScrollTop，不算人滚）：不置 0 的话，第一批挂上去时浏览器会把旧位置夹到新内容的最大可滚距离，不一定是 0
             if (restore) setReadScrollTop(restore.pane, 0);
             // 还没取走的片一共多少字：开头算一次，取一片减一片（不在每次并批时从头加一遍）
-            let restLen = 0, batches = 0, retries = 0, maxBatch = { ms: 0 };
+            let restLen = 0, batches = 0, retries = 0, maxBatch = { ms: 0 }, yieldTotal = 0;
+            // 解析和挂上页面分开：解析好的内容先攒在页面外（不触发排版），攒够已挂内容的一半才挂一次。
+            // 原来每批都挂，每挂一次浏览器就要重排已有内容；设备慢 N 倍时批数多 N 倍、每次重排也久 N 倍，总时长按 N² 涨
+            // （2026-11-01 限速实测：慢 8 倍时用时是原来的 34 倍）。按比例挂，再用 MAX_FLUSH_CHARS 封顶：挂载次数跟设备快慢无关，只跟文档长度有关。
+            // 封顶之后次数随长度线性增长，文档特别大时重排总量仍会变大，不是严格线性；只在 2.5 MB 的真实文档上量过。
+            // 人滑近已挂内容的末尾时立刻挂（nearEnd），不让人等；这条同时保证第一屏排满。
+            const pane = restore ? restore.pane : (vRead.contains(target) ? vRead : null);
+            let pending = document.createDocumentFragment(), pendingChars = 0, mountedChars = 0, flushes = 0, lastFlushAt = 0;
+            const flush = () => {
+                if (!pendingChars || stale()) return;
+                target.appendChild(pending);
+                if (!flushes) renderChunked.firstAt = performance.now();
+                flushes++; mountedChars += pendingChars; pendingChars = 0; lastFlushAt = performance.now();
+                pending = document.createDocumentFragment();
+            };
+            renderChunked.flushNow = flush;   // 点页内锚点时用：目标可能已经解析好、还没挂上页面
+            const nearEnd = () => !!pane && pane.scrollHeight - pane.scrollTop - pane.clientHeight < pane.clientHeight * 3;
+            const painted = () => lastFrameAt >= lastFlushAt;
+            // 让出一次，返回用了多久；渲染作废了返回 -1。上一次挂的画完了才读 scrollHeight，不会当场强制排版。
+            // 页面在后台时帧不来，解析照跑的话内容全攒着，切回来一次挂上去就是一个很长的卡顿，所以先停着（渲染到页面外的容器不用停）
+            const breathe = async () => {
+                const y0 = performance.now();
+                await yieldToBrowser();
+                while (!stale() && pane && document.hidden) await new Promise((r) => setTimeout(r, 250));
+                if (stale()) { renderChunked.flushNow = null; return -1; }
+                if (painted() && nearEnd()) flush();
+                tryRestore(false);
+                const used = performance.now() - y0;
+                yieldTotal += used;
+                sliceStart = performance.now();
+                return used;
+            };
             for (const p of pieces) restLen += p.length;
             for (let i = 0; i < pieces.length;) {
-                const want = Math.max(1, BATCH_MS / msPerChar);
                 const first = i === 0;
+                // 每批有一笔跟字数无关的固定开销（DOMPurify 每次调用都要过一遍初始化），只按时间定批大小的话，设备越慢批越碎、
+                // 这笔开销越大：限速 8 倍时 1809 批，DOMPurify 从 0.36 秒涨到 22.7 秒（2026-11-01 实测）。所以除第一批外不小于 MIN_BATCH_CHARS
+                // 公式多的内容慢几十倍，下限再按 MAX_BATCH_MS 封顶，不让它把一批撑成长任务
+                const want = Math.max(1, BATCH_MS / msPerChar, first ? 0 : Math.min(MIN_BATCH_CHARS, MAX_BATCH_MS / msPerChar));
                 let text = pieces[i++];
                 while (i < pieces.length && text.length + pieces[i].length <= want) text += pieces[i++];
                 restLen -= text.length;
@@ -2739,38 +2823,28 @@
                     restLen -= text.length - before;
                     // 跟正常路径一样，时间片用完了才让出（每让出一次浏览器就要重排一遍已经挂上去的内容，第三轮审查查出这里多让了）；
                     // 让出那段时间是浏览器在排版，不算这一批的解析，从测速里扣掉
-                    if (performance.now() - sliceStart >= slice) {
-                        const y0 = performance.now();
-                        await yieldToBrowser();
-                        if (stale()) return false;
-                        yielded += performance.now() - y0;
-                        sliceStart = performance.now();
+                    if (performance.now() - sliceStart >= SLICE_MS) {
+                        const used = await breathe();
+                        if (used < 0) return false;
+                        yielded += used;
                     }
                 }
                 decorateRendered(box, usedSlugs);
                 if (convertMermaid(box)) hasMermaid = true;
-                const frag = document.createDocumentFragment();
-                while (box.firstChild) frag.appendChild(box.firstChild);
-                target.appendChild(frag);
+                while (box.firstChild) pending.appendChild(box.firstChild);
+                pendingChars += text.length;
+                // 上一次挂的还没画出来就不挂下一次：让出很快时几次挂载会叠进同一帧，变成一次大排版，单次上限等于没用（2026-11-02 时间线实测）
+                if (pendingChars >= Math.min(mountedChars / 2, MAX_FLUSH_CHARS) && painted()) flush();
                 batches++;
                 const batchMs = performance.now() - t0 - yielded;
                 if (batchMs > maxBatch.ms) maxBatch = { ms: Math.round(batchMs), chars: parsed, text: text.length };
                 // 补上的定义、并批重来那几遍都是真花掉的，按实际解析的字数算，测出来的速度才是真的
                 msPerChar = 0.7 * msPerChar + 0.3 * ((performance.now() - t0 - yielded) / parsed);
-                if (i < pieces.length && performance.now() - sliceStart >= slice) {
-                    const y0 = performance.now();
-                    await yieldToBrowser();
-                    if (stale()) return false;
-                    // 让出这一下浏览器用了多久（排版、绘制、处理点击）。它跟「已经挂上去的内容有多少」成正比——
-                    // 2026-10-30 实测公式文档：1.3 万个元素时约 20 ms，11 万个时约 100 ms。时间片一直 16 ms 的话，
-                    // 越往后越是在等浏览器重排，总时长比一次渲染完还慢一倍。所以下一片至少做这么久的 JS，
-                    // 花在重排上的时间就不超过一半左右；再封顶 MAX_SLICE_MS，免得退回到长时间卡住。
-                    slice = Math.min(MAX_SLICE_MS, Math.max(SLICE_MS, performance.now() - y0));
-                    tryRestore(false);
-                    sliceStart = performance.now();
-                }
+                if (i < pieces.length && performance.now() - sliceStart >= SLICE_MS && (await breathe()) < 0) return false;
             }
-            renderChunked.lastStats = { batches, retries, maxBatch };   // 给测试看：挂上去几批、重来了几次、最慢的一批
+            flush();
+            renderChunked.flushNow = null;   // 用完放掉，不然一直拽着整篇的切片
+            renderChunked.lastStats = { batches, flushes, retries, maxBatch, yieldMs: Math.round(yieldTotal), totalMs: Math.round(performance.now() - startedAt) };   // 给测试看：挂上去几批、重来了几次、最慢的一批
             if (hasMermaid && !skipMermaid && !stale()) await runMermaid(Array.from(target.querySelectorAll('.mermaid[data-source]')), stale);
             if (!stale()) tryRestore(true);
             return !stale();
@@ -3213,6 +3287,7 @@
             let id = a.getAttribute('href').slice(1);
             try { id = decodeURIComponent(id); } catch (_) {}
             if (!id) return;
+            if (renderChunked.flushNow) renderChunked.flushNow();
             const t = container.querySelector(`[id="${CSS.escape(id)}"]`);
             if (!t) return;
             e.preventDefault();

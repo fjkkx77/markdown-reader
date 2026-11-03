@@ -22,7 +22,7 @@ function serve(html) {
 const READY = "typeof switchState==='function' && !!window.mermaid && !!window.katex";
 const INSTR = `window.__lt=[];new PerformanceObserver(l=>l.getEntries().forEach(e=>__lt.push(Math.round(e.duration)))).observe({type:'longtask'});true`;
 const STATE = `(() => { const v = document.getElementById('view-read'), m = document.getElementById('reader-content');
-    return { first: !!(v && !v.classList.contains('hidden') && m && m.children.length > 0), done: !!document.querySelector('#toc-content .toc-link') }; })()`;
+    return { first: !!(v && !v.classList.contains('hidden') && m && m.children.length > 0 && !m.querySelector('.doc-loading')), done: !!document.querySelector('#toc-content .toc-link') }; })()`;
 // 目录条目屏幕外的不排版（content-visibility），没排时的估计高度必须等于真实高度：同一级的条目高度只能有一种
 const TOC_CHECK = `(() => { const by = {}; for (const a of document.querySelectorAll('#toc-content .toc-link')) { const k = a.className.replace(' active', ''); (by[k] = by[k] || new Set()).add(Math.round(a.getBoundingClientRect().height * 10) / 10); }
     return Object.values(by).every(v => v.size === 1) ? 'ok' : JSON.stringify(Object.fromEntries(Object.entries(by).map(([k, v]) => [k, [...v]]))); })()`;
