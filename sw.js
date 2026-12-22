@@ -1,7 +1,7 @@
 // Isolate the cache by Pages subdirectory. No document, attachment or third-party requests.
 const base=new URL('./',self.location.href);
 const prefix='reader-shell-'+base.pathname+'-';
-const cacheName=prefix+'c81c85ffe5eb';
+const cacheName=prefix+'18b7bab21aba';
 const core=[
   "apple-touch-icon.png",
   "backup.js",
