@@ -3,13 +3,13 @@
 //   ② 分块的文档，渲染期间主线程最长的一次任务要短（不再整段卡死）；
 //   ③ 夹带的脚本、onerror 不执行。
 // 用法：
-//   MDR_PROXY=http://127.0.0.1:8800 node tests/bigdoc.cjs
+//   node tests/bigdoc.cjs
 //   MDR_BASE=<提交>        拿来对比的旧版（默认 3fd2505：分块渲染之前的最后一版）
 //   MDR_BIGDOC_EXTRA=a.md;b.md   额外加几份真实文档一起比（不进仓库）
 //   MDR_BIGDOC_ONLY=1      只测新版的用时，不比旧版（旧版大文档要跑很久）
 const path = require('path'), http = require('http'), fs = require('fs'), os = require('os');
 const { execSync } = require('child_process');
-const { open, sleep } = require('./lib/cdp.cjs');
+const { open, sleep } = require(process.env.MDR_PLAYWRIGHT?'./lib/pw.cjs':'./lib/cdp.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const BASE_REF = process.env.MDR_BASE || '3fd2505';
 // 机器忙、或者在慢机器上跑时，下面这些时间阈值统一乘上 MDR_PERF_SLACK（默认 1）
@@ -190,6 +190,14 @@ Setext 标题 ${i}
     return docs;
 }
 
+function serveAsset(rel, root, s){
+    const file=path.resolve(root,'.'+rel);
+    if(!file.startsWith(root+path.sep)||!/^\/(?:vendor\/|[\w.-]+$)/.test(rel)){s.writeHead(403);return s.end()}
+    fs.readFile(file,(error,data)=>{
+        if(error){s.writeHead(404);return s.end()}
+        s.writeHead(200,{'content-type':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'application/octet-stream'});s.end(data)
+    })
+}
 function serve(root, docs) {
     return new Promise(res => {
         const srv = http.createServer((q, s) => {
@@ -199,7 +207,7 @@ function serve(root, docs) {
                 if (d == null) { s.writeHead(404); return s.end(); }
                 s.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return s.end(d);
             }
-            if (rel !== '/' && rel !== '/index.html') { s.writeHead(404); return s.end(); }
+            if (rel !== '/' && rel !== '/index.html') return serveAsset(rel,root,s);
             s.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); s.end(fs.readFileSync(path.join(root, 'index.html')));
         }).listen(0, '127.0.0.1', () => res(srv));
     });
@@ -210,7 +218,7 @@ async function renderAll(root, docs) {
     const BASE = 'http://127.0.0.1:' + srv.address().port + '/';
     const c = await open(1280, 800, 1);
     await c.goto(BASE); await c.ev('localStorage.clear(); true'); await c.goto(BASE);
-    for (let i = 0; i < 300; i++) { if (await c.ev("typeof switchState==='function' && !!window.mermaid && !!window.katex").catch(() => false)) break; await sleep(100); }
+    for (let i = 0; i < 300; i++) { if (await c.ev("window.libraryLoaded || (typeof switchState==='function' && !!window.mermaid && !!window.katex)").catch(() => false)) break; await sleep(100); }
     await c.ev(`window.__lt=[];new PerformanceObserver(l=>l.getEntries().forEach(e=>__lt.push(Math.round(e.duration)))).observe({type:'longtask'});true`);
     const out = {};
     for (const name of Object.keys(docs)) {
@@ -269,7 +277,7 @@ async function renderAll(root, docs) {
     if (await c.ev("typeof renderChunked === 'function'")) {
         await c.ev(`window.__eb = null; (async () => {
             const t = await (await fetch('/__doc/mixed')).text();
-            localStorage.setItem('md-pro-db', JSON.stringify({ folders: [{ id: 'root', name: '默认文件夹', isOpen: true }], files: [{ id: 'big1', title: '大文档', content: t, timestamp: Date.now(), isPinned: false, folderId: 'root' }] }));
+            await mutateDB(db=>Object.assign(db,{ folders: [{ id: 'root', name: '默认文件夹', isOpen: true }], files: [{ id: 'big1', title: '大文档', content: t, timestamp: Date.now(), isPinned: false, folderId: 'root' }] }));
             const waitToc = async () => { for (let k = 0; k < 600 && !document.querySelector('#toc-content .toc-link'); k++) await new Promise(r => setTimeout(r, 50)); };
             await openDoc('big1'); await waitToc();
             const res = {};
@@ -331,7 +339,7 @@ async function renderAll(root, docs) {
             const sleep = ms => new Promise(r => setTimeout(r, ms));
             const t = await (await fetch('/__doc/mixed')).text();
             const db = { folders: [{ id: 'root', name: '默认文件夹', isOpen: true }], files: [{ id: 'big2', title: '大文档2', content: t, timestamp: Date.now(), isPinned: false, folderId: 'root' }] };
-            localStorage.setItem('md-pro-db', JSON.stringify(db)); localStorage.removeItem('mdr-read-pos');
+            await mutateDB(dest=>Object.assign(dest,db)); localStorage.removeItem('mdr-read-pos');
             const r = {};
             // ① 第一屏一出就去编辑页：阅读区不再接着长
             await switchState('home'); readerContent.textContent = '';   // 清掉上一个用例留下的正文，免得被它骗过
@@ -376,7 +384,7 @@ async function renderAll(root, docs) {
             vRead.scrollTop = 20000; await sleep(200);
             const before = vRead.scrollTop;
             db.files[0].content = t.replace('第 0 章', '第 0 章（已改）');
-            localStorage.setItem('md-pro-db', JSON.stringify(db));
+            await atomic(revision,['docs','body'],tx=>putDoc(tx,db.files[0]));
             __lt.length = 0;
             onExternalDBChange();
             for (let k = 0; k < 600 && !readerContent.textContent.includes('（已改）'); k++) await sleep(50);
@@ -387,7 +395,7 @@ async function renderAll(root, docs) {
         for (let k = 0; k < 1200 && !review1; k++) { await sleep(250); review1 = await c.ev('window.__r1').catch(() => null); }
     }
     const errors = c.errors.slice();
-    c.close(); srv.close();
+    await c.close(); srv.close();
     return { out, errors, fuzz, editBack, review1, chunkFuzz };
 }
 

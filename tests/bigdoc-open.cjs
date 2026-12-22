@@ -1,28 +1,36 @@
 // 端到端量「在首页选一个大文件 → 进到阅读页」（2026-10-30）：新版、旧版各跑几轮交替着量，取中位数。
 //   第一屏：阅读页里出现正文的时刻；全部渲染完：目录生成出来的时刻；最长一次主线程任务；之后连续滚动每帧多久。
 // 用法：
-//   MDR_PROXY=http://127.0.0.1:8800 node tests/bigdoc-open.cjs <文件.md> [轮数=3]
+//   node tests/bigdoc-open.cjs <文件.md> [轮数=3]
 //   MDR_BASE=<提交>              对比的旧版（默认 3fd2505）
 //   MDR_PLAYWRIGHT=<playwright 模块目录>  给了就再用 Playwright WebKit（iPhone 13 视口）量一遍
 // 这台电脑上别的程序忙不忙会让数字差一倍，所以新旧交替跑、看中位数；结论只看同一轮里的对比。
 const path = require('path'), http = require('http'), fs = require('fs'), os = require('os');
 const { execSync } = require('child_process');
-const { open, sleep } = require('./lib/cdp.cjs');
+const { open, sleep } = require(process.env.MDR_PLAYWRIGHT?'./lib/pw.cjs':'./lib/cdp.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const FILE = path.resolve(process.argv[2]);
 const ROUNDS = +(process.argv[3] || 3);
 const BASE_REF = process.env.MDR_BASE || '3fd2505';
 
+function serveAsset(rel, root, s){
+    const file=path.resolve(root,'.'+rel);
+    if(!file.startsWith(root+path.sep)||!/^\/(?:vendor\/|[\w.-]+$)/.test(rel)){s.writeHead(403);return s.end()}
+    fs.readFile(file,(error,data)=>{
+        if(error){s.writeHead(404);return s.end()}
+        s.writeHead(200,{'content-type':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'application/octet-stream'});s.end(data)
+    })
+}
 function serve(html) {
     return new Promise(res => {
-        const srv = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); s.end(html); })
+        const srv = http.createServer((q, s) => { const rel=decodeURIComponent(new URL(q.url,'http://localhost').pathname); if(rel!=='/'&&rel!=='/index.html')return serveAsset(rel,ROOT,s); s.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); s.end(html); })
             .listen(0, '127.0.0.1', () => res(srv));
     });
 }
-const READY = "typeof switchState==='function' && !!window.mermaid && !!window.katex";
+const READY = "window.libraryLoaded || (typeof switchState==='function' && !!window.mermaid && !!window.katex)";
 const INSTR = `window.__lt=[];new PerformanceObserver(l=>l.getEntries().forEach(e=>__lt.push(Math.round(e.duration)))).observe({type:'longtask'});true`;
 const STATE = `(() => { const v = document.getElementById('view-read'), m = document.getElementById('reader-content');
-    return { first: !!(v && !v.classList.contains('hidden') && m && m.children.length > 0 && !m.querySelector('.doc-loading')), done: !!document.querySelector('#toc-content .toc-link') }; })()`;
+    return { first: !!(v && !v.classList.contains('hidden') && m && m.children.length > 0 && !m.querySelector('.doc-loading')), done: window.libraryLoaded ? currentState==='read' && !readingTask && !!m.firstElementChild && !m.querySelector('.doc-loading') : !!document.querySelector('#toc-content .toc-link') }; })()`;
 // 目录条目屏幕外的不排版（content-visibility），没排时的估计高度必须等于真实高度：同一级的条目高度只能有一种
 const TOC_CHECK = `(() => { const by = {}; for (const a of document.querySelectorAll('#toc-content .toc-link')) { const k = a.className.replace(' active', ''); (by[k] = by[k] || new Set()).add(Math.round(a.getBoundingClientRect().height * 10) / 10); }
     return Object.values(by).every(v => v.size === 1) ? 'ok' : JSON.stringify(Object.fromEntries(Object.entries(by).map(([k, v]) => [k, [...v]]))); })()`;
@@ -53,7 +61,7 @@ async function chromeOnce(html) {
         const maxTask = await c.ev('Math.max(0, ...__lt)'); const toc = await c.ev(TOC_CHECK);
         const scroll = await c.ev(SCROLL);
         return { first, done, maxTask, scroll, toc };
-    } finally { c.close(); srv.close(); }
+    } finally { await c.close(); srv.close(); }
 }
 
 async function webkitOnce(pw, html) {
@@ -88,15 +96,15 @@ function report(label, rs) {
 
 (async () => {
     const htmlNew = fs.readFileSync(path.join(ROOT, 'index.html'));
-    const htmlOld = execSync(`git show ${BASE_REF}:index.html`, { cwd: ROOT, maxBuffer: 64 << 20 });
+    const htmlOld = process.env.MDR_BIGDOC_ONLY ? null : execSync(`git show ${BASE_REF}:index.html`, { cwd: ROOT, maxBuffer: 64 << 20 });
     console.log(`文件：${path.basename(FILE)}（${(fs.statSync(FILE).size / 1048576).toFixed(2)} MB），对比旧版 ${BASE_REF}`);
     const R = { cn: [], co: [], wn: [], wo: [] };
-    for (let i = 0; i < ROUNDS; i++) { R.cn.push(await chromeOnce(htmlNew)); R.co.push(await chromeOnce(htmlOld)); }
-    report('Chrome 新版', R.cn); report('Chrome 旧版', R.co);
+    for (let i = 0; i < ROUNDS; i++) { R.cn.push(await chromeOnce(htmlNew)); if(htmlOld)R.co.push(await chromeOnce(htmlOld)); }
+    report('Chrome 新版', R.cn); if(htmlOld)report('Chrome 旧版', R.co);
     if (process.env.MDR_PLAYWRIGHT) {
         const pw = require(process.env.MDR_PLAYWRIGHT);
-        for (let i = 0; i < ROUNDS; i++) { R.wn.push(await webkitOnce(pw, htmlNew)); R.wo.push(await webkitOnce(pw, htmlOld)); }
-        report('WebKit 新版', R.wn); report('WebKit 旧版', R.wo);
+        for (let i = 0; i < ROUNDS; i++) { R.wn.push(await webkitOnce(pw, htmlNew)); if(htmlOld)R.wo.push(await webkitOnce(pw, htmlOld)); }
+        report('WebKit 新版', R.wn); if(htmlOld)report('WebKit 旧版', R.wo);
     }
     process.exit(0);
 })().catch(e => { console.error('FAIL', e.message); process.exit(1); });

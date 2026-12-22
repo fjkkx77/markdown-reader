@@ -35,7 +35,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
     <link rel="icon" type="image/svg+xml" href="icon.svg">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
-    
+
     <!-- 版本全部钉死（2026-10-06）：原来 marked / marked-highlight / marked-katex-extension 三个地址都没写版本号。
          marked 从 v16 起不再提供 marked.min.js，CDN 是「回退到最后一个还有这个文件的版本」才给出 v15.0.12 的，
          属于凑巧能用；哪天扩展发了只支持新版 marked 的版本，页面会无声无息地坏掉。
@@ -45,26 +45,26 @@
          katex 0.16.9 → 0.16.22（maxExpand 绕过能卡死页面，JS 和 CSS 两处版本号必须一致）；
          dompurify 3.4.10 → 3.4.16（命中的几条都要用到本站没用的功能，顺手升）。
          钉版本的另一面：要定期去 GitHub Advisory Database 查一下这几个版本有没有新公开的漏洞。 -->
-    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/marked-highlight@2.2.2/lib/index.umd.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.js"></script>
-    <!-- 脚注 [^1] 和 GitHub 提示框 > [!NOTE]（2026-10-06 加，跟 MyKnowledgeBase 同一对扩展、同一版本） -->
-    <script src="https://cdn.jsdelivr.net/npm/marked-footnote@1.4.0/dist/index.umd.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/marked-alert@2.1.2/dist/index.umd.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.16/dist/purify.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.8/dist/mermaid.min.js"></script>
+    <script src="vendor/marked/marked.min.js"></script>
+    <script src="vendor/@highlightjs/cdn-assets/highlight.min.js"></script>
+    <script src="vendor/marked-highlight/lib/index.umd.js"></script>
 
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css">
-    <link id="hljs-style" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
-    <link id="md-style" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.0/github-markdown-light.min.css">
-    
+    <!-- 脚注 [^1] 和 GitHub 提示框 > [!NOTE]（2026-10-06 加，跟 MyKnowledgeBase 同一对扩展、同一版本） -->
+    <script src="vendor/marked-footnote/dist/index.umd.js"></script>
+    <script src="vendor/marked-alert/dist/index.umd.js"></script>
+    <script src="vendor/dompurify/dist/purify.min.js"></script>
+
+
+    <link rel="stylesheet" href="vendor/@fortawesome/fontawesome-free/css/all.min.css">
+    <link rel="stylesheet" href="vendor/katex/dist/katex.min.css">
+    <link id="hljs-style" rel="stylesheet" href="vendor/@highlightjs/cdn-assets/styles/github.min.css">
+    <link id="md-style" rel="stylesheet" href="vendor/github-markdown-css/github-markdown-light.css">
+
     <style>
-    
+
         /* ================= 1. Apple 风格色彩与底层锁死 ================= */
         * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-        
+
         :root {
             --apple-blue: #007AFF; --apple-green: #34C759; --apple-red: #FF3B30; --apple-gray: #8E8E93;
             --bg-base: #F2F2F7; --bg-surface: #FFFFFF; --text-main: #000000; --text-secondary: #6C6C70;
@@ -82,7 +82,7 @@
             --border-color: #38383A; --header-bg: rgba(28, 28, 30, 0.85); --sidebar-bg: #151515;
             --sync-highlight-bg: #6b5b00;
         }
-        
+
         html, body { height: 100%; width: 100%; overflow: hidden; }
 
         body {
@@ -126,7 +126,7 @@
         .text-btn.primary:active { background: var(--apple-blue); opacity: 0.7; }
 
         .logo-text { font-weight: 700; font-size: 1.1rem; color: var(--apple-blue); cursor: pointer; flex-shrink: 0; }
-        
+
         .file-title-display { font-weight: 600; font-size: 1rem; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; display: block; cursor: pointer; transition: opacity 0.2s; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
         .file-title-display:active { opacity: 0.4; }
 
@@ -268,11 +268,11 @@
         }
 
         @media (min-width: 768px) { .view-edit { flex-direction: row; } .edit-pane { border-bottom: none; border-right: 1px solid var(--border-color); } .mobile-only { display: none !important; } }
-        @media (max-width: 767px) { 
+        @media (max-width: 767px) {
             /* 收起时不带阴影：原来收起的目录栏藏在屏幕左外侧，阴影却漏进屏幕，每个界面左边缘都有一条灰带 */
-            .toc-sidebar { position: fixed; top: 0; bottom: 0; left: -280px; width: 280px; height: auto; z-index: 201; box-shadow: none; padding-top: calc(20px + env(safe-area-inset-top)); padding-bottom: calc(20px + env(safe-area-inset-bottom)); transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 0.3s; } 
-            .toc-sidebar.mobile-open { transform: translateX(280px); box-shadow: 2px 0 20px rgba(0,0,0,0.2); } 
-            .desktop-only { display: none !important; } 
+            .toc-sidebar { position: fixed; top: 0; bottom: 0; left: -280px; width: 280px; height: auto; z-index: 201; box-shadow: none; padding-top: calc(20px + env(safe-area-inset-top)); padding-bottom: calc(20px + env(safe-area-inset-bottom)); transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 0.3s; }
+            .toc-sidebar.mobile-open { transform: translateX(280px); box-shadow: 2px 0 20px rgba(0,0,0,0.2); }
+            .desktop-only { display: none !important; }
             /* 右下角悬浮目录按钮（50px + 底部 20px）会盖住文末一两行，文末留出它的位置 */
             .view-read { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
         }
@@ -284,10 +284,10 @@
         .drawer { position: fixed; top: 0; bottom: 0; left: 0; width: calc(280px + env(safe-area-inset-left)); padding-left: env(safe-area-inset-left); background: var(--bg-surface); z-index: 201; transform: translateX(-100%); transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1); display: flex; flex-direction: column; }
         .drawer-header { padding: 20px; border-bottom: 1px solid var(--border-color); margin-top: env(safe-area-inset-top); font-weight: 600; font-size: 1.2rem; display: flex; justify-content: space-between; align-items: center; }
         .drawer-content { overflow-y: auto; flex-grow: 1; padding-bottom: env(safe-area-inset-bottom); }
-        
+
         .menu-action { padding: 12px 20px; display: flex; align-items: center; gap: 12px; color: var(--apple-blue); font-weight: 500; cursor: pointer; border-bottom: 1px solid var(--border-color); }
         .menu-action:active { background: rgba(128,128,128,0.1); }
-        
+
         /* 文件夹及拖拽样式 */
         .folder-group { border-bottom: 1px solid var(--border-color); transition: border 0.2s; }
         .folder-group.dragging { opacity: 0.4; background: var(--bg-base); }
@@ -295,7 +295,7 @@
         .folder-group.drag-before { box-shadow: inset 0 2px 0 var(--apple-blue); }
         .folder-group.drag-after { box-shadow: inset 0 -2px 0 var(--apple-blue); }
         .folder-group.touch-dragging { position: relative; z-index: 5; opacity: 0.85; box-shadow: 0 6px 20px rgba(0,0,0,0.18); transition: none; }
-        
+
         .folder-header { padding: 0 8px 0 20px; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 6px; background: var(--bg-base); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
         .folder-header:active { background: var(--border-color); }
         /* 很长的英文文件夹名原来会把右边三个按钮挤出侧边栏：名字这一侧可以收缩并显示省略号，按钮那一侧不收缩 */
@@ -305,7 +305,7 @@
         .folder-actions { display: flex; gap: 0; color: var(--text-secondary); flex-shrink: 0; }
         .folder-btn { background: none; border: none; color: inherit; cursor: pointer; font-size: 14px; padding: 4px; min-width: 36px; min-height: 44px; transition: color 0.2s; }
         .folder-btn:active { color: var(--apple-blue); }
-        
+
         .folder-files { display: none; background: var(--bg-surface); }
         .folder-group.open .folder-files { display: block; }
         .folder-group.open .fa-chevron-right { transform: rotate(90deg); }
@@ -323,7 +323,7 @@
         .history-date { font-size: 11px; color: var(--text-secondary); }
         .history-more-btn { background: none; border: none; color: var(--text-secondary); padding: 8px 12px; min-width: 44px; min-height: 44px; cursor: pointer; border-radius: 6px; font-size: 16px; flex-shrink: 0; }
         .history-more-btn:active, .history-more-btn.active { background: rgba(128,128,128,0.15); color: var(--text-main); }
-        
+
         /* 悬浮菜单 & Tooltip */
         .mobile-action-menu { position: fixed; bottom: calc(10px + env(safe-area-inset-bottom)); left: 10px; right: 10px; background: var(--header-bg); backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px); border: 1px solid var(--border-color); border-radius: 16px; box-shadow: 0 -8px 30px rgba(0,0,0,0.12); z-index: 300; display: none; flex-direction: column; padding: 8px 0; max-height: 80vh; overflow-y: auto; }
         .mobile-action-menu.show { display: flex; animation: slideInUp 0.3s cubic-bezier(0.25, 0.8, 0.25, 1); }
@@ -401,6 +401,7 @@
         .draft-bar button.danger { color: var(--apple-red); }
 
     </style>
+    <link rel="stylesheet" href="library.css">
 </head>
 <body data-theme="light">
 
@@ -411,7 +412,7 @@
             <button class="text-btn danger hidden" id="btn-edit-cancel">取消</button>
             <div class="logo-text" id="header-logo"><i class="fab fa-markdown"></i> MD Reader</div>
         </div>
-  
+
         <div class="header-section header-center">
             <div class="file-title-display hidden" id="header-title" title="点击查看完整名称"></div>
         </div>
@@ -420,7 +421,7 @@
             <button class="icon-btn hidden" id="btn-toc-toggle" title="收起目录" aria-label="收起/展开目录"><i class="fas fa-list-ul"></i></button>
             <button class="icon-btn hidden" id="btn-read-copy" title="复制全文"><i class="fas fa-copy"></i></button>
             <button class="icon-btn hidden" id="btn-read-download" title="下载为 .md 文件"><i class="fas fa-download"></i></button>
-  
+
             <button class="text-btn primary hidden" id="btn-read-edit"><span class="btn-face"><i class="fas fa-edit"></i> 编辑</span></button>
             <button class="icon-btn hidden" id="btn-font-dec" title="缩小字号" style="font-weight:700; font-size:14px;">A-</button>
             <button class="icon-btn hidden" id="btn-font-reset" title="恢复默认字号"><i class="fas fa-rotate-left" style="font-size:0.85em;"></i></button>
@@ -434,7 +435,7 @@
     </header>
 
     <div class="app-container">
-  
+
         <div class="toc-sidebar collapsed" id="toc-sidebar">
             <div class="toc-title">目录 Contents</div>
             <div id="toc-content"></div>
@@ -442,24 +443,58 @@
 
         <div class="main-content">
             <div class="view-layer view-home" id="view-home">
-                <div class="upload-card">
-                    <i class="fas fa-file-alt upload-icon"></i>
-                    <div class="upload-title">轻量级 Markdown 阅读器</div>
-                    <label class="btn-upload-lg">
-                        <i class="fas fa-upload"></i> 打开 MD 文件
-                        <input type="file" id="file-upload-home" hidden>
-                    </label>
-                    <div id="home-continue"></div>
-                </div>
+<div class="library">
+  <div class="library-top">
+    <h1>文档库</h1>
+    <div class="lib-actions">
+      <button id="new-doc"><i class="fa-solid fa-pen-to-square"></i> 新建</button>
+      <button id="open-doc" class="btn-upload-lg primary"><i class="fa-solid fa-folder-open"></i> 打开文件</button>
+      <button id="lib-more" aria-label="更多管理操作"><i class="fa-solid fa-ellipsis"></i></button>
+    </div>
+  </div>
+  <input id="file-upload-home" type="file" hidden multiple>
+  <input id="import-folder" type="file" hidden multiple webkitdirectory>
+  <input id="temporary-file" type="file" hidden>
+  <div class="query-row">
+    <label><i class="fas fa-magnifying-glass"></i><input id="global-query" type="search" enterkeyhint="search" placeholder="搜索文档、章节、分类或标签" autocomplete="off"></label>
+    <button id="filters" aria-label="筛选" aria-expanded="false"><i class="fas fa-sliders"></i></button>
+  </div>
+  <div class="lib-actions hidden" id="filter-fields">
+    <select id="filter-folder" aria-label="分类"></select>
+    <select id="filter-days" aria-label="修改日期"><option value="0">所有日期</option><option value="1">最近一天</option><option value="7">最近一周</option><option value="30">最近一月</option></select>
+    <select id="filter-size" aria-label="文件大小"><option value="">所有大小</option><option value="s">小于 100 KB</option><option value="m">100 KB 至 1 MB</option><option value="l">1 MB 及以上</option></select>
+    <label><input type="checkbox" id="filter-fav"> 仅收藏</label>
+    <button id="clear-filter">清除</button>
+  </div>
+  <div id="home-continue"></div>
+  <div class="library-grid">
+    <aside class="shelf">
+      <div id="views"></div>
+      <div class="shelf-head"><h2>分类总览</h2><button id="new-category" aria-label="新建分类"><i class="fas fa-folder-plus"></i></button></div>
+      <div id="shelves"></div>
+    </aside>
+    <section class="collection">
+      <div class="shelf-head"><h2 id="collection-name">全部文档</h2><span id="total" role="status"></span>
+        <select id="order" aria-label="排列"><option value="modified">最近修改</option><option value="opened">最近打开</option><option value="name">文档名称</option><option value="size">文件大小</option></select>
+        <button id="batch">选择</button>
+      </div>
+      <div class="lib-actions hidden" id="selection">
+        <button id="select-all">全选</button><button id="bulk-move">移动</button><button id="bulk-tag">标签</button><button id="bulk-export">导出</button><button id="bulk-trash" class="danger">删除</button>
+      </div>
+      <div id="results"></div>
+    </section>
+  </div>
+  <div id="lib-info"><span id="capacity"></span><button id="backup-link">备份与恢复</button></div>
+</div>
             </div>
-  
+
             <div class="view-layer view-read hidden" id="view-read">
                 <div id="draft-bar-slot"></div>
                 <div class="markdown-container">
                     <div class="markdown-body" id="reader-content"></div>
                 </div>
             </div>
-        
+
             <div class="view-layer view-edit hidden tab-edit" id="view-edit">
                 <div class="edit-tabs"><div class="seg" role="tablist">
                     <button type="button" class="on" id="tab-edit" role="tab">编辑</button>
@@ -467,7 +502,7 @@
                     <button type="button" id="tab-preview" role="tab">预览</button>
                 </div></div>
                 <div class="edit-pane">
-                    <textarea id="editor-textarea" placeholder="在此输入 Markdown..."></textarea>
+                    <span id="draft-status" role="status"></span><textarea id="editor-textarea" placeholder="在此输入 Markdown..."></textarea>
                 </div>
                 <div class="preview-pane">
                     <div class="markdown-body" id="editor-preview"></div>
@@ -522,7 +557,7 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
     <script>
-        const { markedHighlight } = globalThis.markedHighlight;
+        const { markedHighlight } = globalThis.markedHighlight||{};
 
         // ================= marked 15 的 walkTokens 改成线性 =================
         // 2026-10-30 打开 2.6 MB 的文档卡 4 秒，CPU 采样里 walkTokens 自己就占了 1.0~1.3 秒。
@@ -532,7 +567,7 @@
         // 下面照 18.1.2 的写法在钉死的 15.0.12 上打同样的补丁：返回的数组内容、顺序跟原来一模一样，只是不再反复复制。
         // 以后整组升级 marked 时，**只有升到 18.1.2 或更新**这段才可以删；升到 16、17 删掉的话平方级会原样回来。
         (function linearWalkTokens() {
-            const proto = marked.Marked && marked.Marked.prototype;
+            const proto = window.marked?.Marked && marked.Marked.prototype;
             if (!proto || typeof proto.walkTokens !== 'function') return;
             const pushAll = (out, v) => { if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) out.push(v[i]); } else out.push(v); };
             proto.walkTokens = function (tokens, callback) {
@@ -579,7 +614,7 @@
             for (let i = 0; i < 5 && /\{[^{}]*\}/.test(bare); i++) bare = bare.replace(/\{[^{}]*\}/g, '');
             return /[一-鿿　-〿＀-￯]/.test(bare);
         };
-        const renderMath = (text, displayMode) => katex.renderToString(text.trim(), { throwOnError: false, displayMode, output: 'html' });
+        const renderMath = (text,displayMode) => window.katex ? katex.renderToString(text.trim(), {throwOnError:false,displayMode,output:"html"}).replace(/^<span /,()=>'<span data-equation="'+escapeHtml(text)+'" ') : escapeHtml((displayMode?"$$":"$")+text+(displayMode?"$$":"$"));
 
         const mathExtension = {
             name: 'math',
@@ -721,6 +756,28 @@
         const CJK_PUNCT_RE = /[　-〿＀-￯‘’“”…—]/;
         const BACKPEDAL_RE = /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/;
         const cjkAutolinkTokenizer = {
+            // Let Marked handle destinations/titles. Balance deeply nested labels before tokenizing.
+            link(src){
+                if(src[0]!=='['&& !src.startsWith('!['))return false;
+                const offset=src[0]==='!'?1:0;
+                let depth=0,max=0;
+                for(let i=offset;i<Math.min(src.length,8192);i++){
+                    if(src[i]==='\\'){i++;continue}
+                    if(src[i]==='[')max=Math.max(max,++depth);
+                    if(src[i]===']'&&--depth===0){
+                        if(max<3||src[i+1]!=='(')return false;
+                        const label=src.slice(offset+1,i);
+                        if(label.includes('](')||label.includes('\x60'))return false;
+                        const simple=src.slice(0,offset)+'[text]'+src.slice(i+1);
+                        const token=marked.Tokenizer.prototype.link.call(this,simple);
+                        if(!token)return false;
+                        token.raw=src.slice(0,token.raw.length+label.length-4);
+                        token.text=label;token.tokens=this.lexer.inlineTokens(label);
+                        return token;
+                    }
+                }
+                return false;
+            },
             url(src) {
                 const m = URL_START_RE.exec(src);
                 if (!m) return false; // 交还 marked 原本的规则（邮箱自动链接走那里）
@@ -788,6 +845,16 @@
             };
         }
 
+        window.parserReady=!!(window.marked&&window.DOMPurify&&markedHighlight&&window.markedFootnote&&window.markedAlert&&window.hljs);
+        if(window.parserReady){
+        DOMPurify.addHook('afterSanitizeAttributes',node=>{
+            if(node.tagName==='IMG'){
+                const ref=node.getAttribute('src');
+                if(ref&&!/^(?:[a-z][\w.+-]*:|\/)/i.test(ref)){
+                    node.setAttribute('data-relative',ref);node.removeAttribute('src');
+                }
+            }
+        });
         marked.use(
             { gfm: true, breaks: true },
             markedHighlight({
@@ -812,12 +879,10 @@
                 }
             }
         );
-        // Mermaid 图表渲染器（用于 ```mermaid 代码块）
-        mermaid.initialize({ startOnLoad: false, theme: document.body.getAttribute('data-theme') === 'dark' ? 'dark' : 'default' });
-        
+        }
+
         // ================= highlight.js 按需语言加载 =================
-        // CDN 默认的 highlight.min.js 只内置约35种常用语言，遇到代码块标注的语言未被识别时，
-        // 自动从官方 CDN 按需加载对应语言包，从而覆盖 highlight.js 支持的全部190+种语言
+        // 核心高亮脚本随站发布，额外语言包从同站 vendor 目录按需加载。
         const HLJS_VERSION = '11.9.0';
         // 部分语言标识与 highlight.js 语言文件名不一致，需要做别名映射后再加载
         const HLJS_LANG_ALIAS = {
@@ -827,19 +892,7 @@
         };
         // 这些语言标识不对应 highlight.js 的语言文件，跳过远程加载
         const HLJS_SKIP_LANGS = new Set(['plaintext', 'text', 'mermaid']);
-        const hljsLoadAttempted = new Set();
-
-        function loadHljsLanguage(file) {
-            if (hljs.getLanguage(file) || hljsLoadAttempted.has(file)) return Promise.resolve();
-            hljsLoadAttempted.add(file);
-            return new Promise((resolve) => {
-                const script = document.createElement('script');
-                script.src = `https://cdnjs.cloudflare.com/ajax/libs/highlight.js/${HLJS_VERSION}/languages/${file}.min.js`;
-                script.onload = resolve;
-                script.onerror = resolve; // highlight.js 未收录该语言，渲染时回退为 plaintext
-                document.head.appendChild(script);
-            });
-        }
+        function loadHljsLanguage(file){return loadModule('vendor/@highlightjs/cdn-assets/languages/'+file+'.min.js',()=>hljs.getLanguage(file))}
 
         function ensureCodeLanguagesLoaded(markdown) {
             const files = new Set();
@@ -853,12 +906,6 @@
             return Promise.all([...files].map(loadHljsLanguage));
         }
 
-        // ================= Markdown 预处理与标题锚点 =================
-        // 去除文档开头的 YAML Front Matter（---...---），避免被 marked 误解析为分隔线+标题
-        function stripFrontMatter(text) {
-            const match = text.match(/^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)\r?\n?/);
-            return match ? text.slice(match[0].length) : text;
-        }
 
         // 生成 GitHub 风格的标题锚点 slug，使文档内 [文字](#标题) 形式的跳转链接可用。
         // 2026-10-06 改成跟 GitHub 完全一致：原来只去掉 ASCII 标点，「一、概述（重要）」生成的是
@@ -877,13 +924,12 @@
 
         // ================= 核心状态与数据管理 =================
         let currentState = 'home';
-        // 当前打开的文档。它只是 localStorage 里那一条的快照：凡是要改库，一律先重新读最新的库再改（见 mutateDB）
+        // The active file is a snapshot. Writes recheck the current body revision.
         let currentFile = null;
         // 进入编辑时的内容：判断「有没有改动」的基准，也是保存时检测「编辑期间别的页面改过这篇」的基准
         let originalContent = '';
 
-        // 本站自己新加的 localStorage 键都用 mdr- 开头：同一个 fjkkx77.github.io 下的姊妹站（数学公式阅读器）
-        // 跟本站共用同一个存储，md-pro-db / md-theme / md-font-scale 两站是同一份，新键别跟它们撞。
+        // 两个阅读器共用 IndexedDB 和主题、字号。旧 md-pro-db 保留作迁移核对。
         function lsGet(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
         function lsSet(key, value) { try { localStorage.setItem(key, value); return true; } catch (_) { return false; } }
         function lsRemove(key) { try { localStorage.removeItem(key); } catch (_) {} }
@@ -911,7 +957,7 @@
         let corruptRaw = '';
         let corruptBackupKey = 'md-pro-db-corrupt-backup';
 
-        function getDB() {
+        function legacyDB() {
             let rawStr = lsGet(DB_KEY);
             if (!rawStr) { corruptRaw = ''; dbCorruptUnbacked = false; return cloneDefaultDB(); }
             // 这份损坏内容已经处理过（见下面 catch 里的说明）：不用再花时间解析几 MB 的坏数据
@@ -923,7 +969,7 @@
                 if (Array.isArray(parsed)) {
                     let migratedDB = cloneDefaultDB();
                     parsed.forEach(f => { f.folderId = 'root'; migratedDB.files.push(f); });
-                    lsSet(DB_KEY, JSON.stringify(migratedDB));
+
                     return migratedDB;
                 }
                 if (!parsed || !Array.isArray(parsed.folders) || !Array.isArray(parsed.files)) throw new Error('文档库结构不对');
@@ -938,8 +984,8 @@
                 // 所有文档就此永久消失。先把原文另存一份，再提示用户，至少还有得救。
                 // 2026-10-09：原来备份没写进去（空间满）也照样提示「已另存」；另外已经有一份旧备份、
                 // 这次损坏的内容跟它不一样时，这次的根本没存。现在按「这份原文到底存没存上」来判断。
-                // 同一份损坏内容只处理一次：getDB 调用得很频繁（侧边栏、搜索、每次保存），原来每调一次都可能再写一份
-                // 带时间戳的整库副本把空间写满；用户下载了原始数据之后，下一次 getDB 又把「没备份」标记打回去，永远存不了。
+                // 同一份损坏内容只处理一次：legacyDB 调用得很频繁（侧边栏、搜索、每次保存），原来每调一次都可能再写一份
+                // 带时间戳的整库副本把空间写满；用户下载了原始数据之后，下一次 legacyDB 又把「没备份」标记打回去，永远存不了。
                 //（「同一份只处理一次」的判断放在 try 前面，见函数开头）
                 let backedUp = false;
                 try {
@@ -956,8 +1002,8 @@
                 } catch (_) { backedUp = false; }
                 corruptRaw = rawStr;
                 dbCorruptUnbacked = !backedUp;
-                if (!getDB.warned) {
-                    getDB.warned = true;
+                if (!legacyDB.warned) {
+                    legacyDB.warned = true;
                     setTimeout(() => warnCorrupt(backedUp), 0);
                 }
                 return cloneDefaultDB();
@@ -987,45 +1033,7 @@
 
         const SAVE_FAIL_EDIT = '浏览器本地存储空间已满（或被禁用）。\n这次的修改还在编辑框里，请先复制出来，再删掉一些不用的文档后重试。';
         const SAVE_FAIL_GENERIC = '浏览器本地存储空间已满（或被禁用），这次的改动没有存上。\n请删掉一些不用的文档后重试。';
-
-        // 返回是否真的存上了。localStorage 一般只有 5MB 左右，存满时 setItem 会抛 QuotaExceededError，
-        // 原来没接住：点「保存」时异常直接冒出去，界面停在编辑页、什么提示都没有，像是点了没反应。
-        // failMsg 按场景给（原来一律说「修改还在编辑框里」，导入、新建时这句话是错的）。
-        function saveDB(db, failMsg) {
-            if (dbCorruptUnbacked) { warnCorrupt(false); return false; }
-            try {
-                localStorage.setItem(DB_KEY, JSON.stringify(db));
-            } catch (e) {
-                showAlert('保存失败', failMsg || SAVE_FAIL_GENERIC);
-                return false;
-            }
-            renderDrawer(db); // 侧边栏关着时它自己会跳过；把刚存的库传进去，不用再解析一遍
-            maybeRequestPersist();
-            return true;
-        }
-
-        // 在「此刻最新」的库上改一处再存回去。
-        // 原来侧边栏画出来时把整个库读进内存，之后展开文件夹、改名、置顶、移动、删除、拖动排序都是改这份
-        // 旧副本再整份写回——同时开着两个标签页（或姊妹站数学公式阅读器）时，一边随手点一下文件夹，
-        // 就把另一边刚保存的内容、刚新建的文档整份冲掉（审查报告 P1-2）。fn 返回 false 表示不用存。
-        // 存上了返回改好的那个库对象（调用方要读结果时直接用，不用再 getDB 解析一遍整库），没存上返回 false。
-        function mutateDB(fn, failMsg) {
-            const db = getDB();
-            if (fn(db) === false) return false;
-            return saveDB(db, failMsg) ? db : false;
-        }
-
-        function newId() { return Date.now().toString() + Math.random().toString(36).slice(2, 6); }
-
-        // 新建一篇放进默认文件夹，返回存上的那条；没存上返回 null（saveDB 已经弹了提示）
-        function createFile(title, content, failMsg) {
-            const file = { id: newId(), title, content, timestamp: Date.now(), isPinned: false, folderId: 'root' };
-            return mutateDB(db => { db.files.unshift(file); }, failMsg) ? file : null;
-        }
-
-        // 申请「持久存储」：Chrome 等浏览器在空间紧张时就不会自动清掉本站数据。
-        // 能不能豁免 Safari 的「7 天没打开就清空」不确定（WebKit 没写明），所以真正的保险还是「备份与恢复」。
-        // 放在第一次成功保存之后调用（有用户操作在前，Firefox 弹的授权框也不显得突兀），每次打开页面最多一次。
+        function newId(){return uid()}
         function maybeRequestPersist() {
             if (maybeRequestPersist.done) return;
             maybeRequestPersist.done = true;
@@ -1233,6 +1241,7 @@
         // 单独拆出来，是因为窗口宽度跨过 768 断点时只该刷新外壳（见下面的 resize 监听）。
         function applyChrome(state) {
             const isMobile = isMobileWidth();
+            readingControls(state);
             btnFabToc.classList.add('hidden');
             Object.values(headerUI).forEach(el => { if(el && el.id !== 'btn-hamburger') el.classList.add('hidden'); });
 
@@ -1248,7 +1257,7 @@
                     btnFabToc.classList.remove('hidden');
                 } else {
                     headerUI.btnReadCopy.classList.remove('hidden'); headerUI.btnReadDownload.classList.remove('hidden');
-                    headerUI.btnReadEdit.classList.remove('hidden'); headerUI.btnTheme.classList.remove('hidden');
+                    headerUI.btnReadEdit.classList.remove('hidden'); if(currentFile.content instanceof Blob){headerUI.btnReadEdit.classList.add('hidden');headerUI.btnReadCopy.classList.add('hidden')} headerUI.btnTheme.classList.remove('hidden');
                     headerUI.btnFontDec.classList.remove('hidden'); headerUI.btnFontInc.classList.remove('hidden');
                     headerUI.btnFontReset.classList.remove('hidden');
                     headerUI.btnLinenumToggle.classList.remove('hidden');
@@ -1273,7 +1282,13 @@
 
         async function switchState(newState) {
             const prevState = currentState;
+            if(newState==='edit'&&currentFile?.content instanceof Blob){notify('超大文件使用只读源码模式');return}
+            stopSource();closeFind();endReading();
+            if(newState!=='read')++opening;
+            if(prevState==='edit'){releaseView(editorPreview);editorTextarea.value='';originalContent=''}
+            if(prevState!=='home')releaseFiles();
             if (prevState === 'read') { saveReadPos(); lastReadScroll = vRead.scrollTop; }
+            if(prevState==='read'){releaseView(readerContent);draftBarSlot.replaceChildren();tocContent.replaceChildren();tocLinks=[];hasToc=false;}
             // 离开阅读页：还在跑的分块渲染作废，别在藏起来的阅读区里接着跑、跟编辑页抢主线程（审查查出）。
             // 回到阅读页时总会重新渲染一遍，不靠这次的结果
             if (prevState === 'read' && newState !== 'read') renderSeqs.set(readerContent, (renderSeqs.get(readerContent) || 0) + 1);
@@ -1295,11 +1310,11 @@
             applyChrome(newState);
 
             if (newState === 'home') {
-                renderHomeContinue();
+                currentFile=null;renderHomeContinue();drawHome();
             } else if (newState === 'read') {
                 const sameDoc = currentFile.id === lastReadFileId;
                 lastReadFileId = currentFile.id;
-                lsSet('mdr-last-doc', currentFile.id);
+                if(!currentFile.temporary)lsSet('mdr-last-doc',currentFile.id);
                 renderDraftBar();
                 // 换文档先回到顶部、再渲染：大文档是分块边渲染边往下长的（renderChunked），
                 // 人可能在后面几块还没出来时就已经往下读了，渲染完再回顶部会把人拽回去。
@@ -1308,11 +1323,12 @@
                 if (!backToEditSpot) setReadScrollTop(vRead, 0);
                 // 渲染之前先猜这篇有没有目录，把电脑上的目录栏先开 / 关到位（见 guessHasToc）；旧目录先撤掉，免得点到上一篇的标题
                 tocContent.innerHTML = ''; tocLinks = [];
+                if(currentFile.content instanceof Blob){hasToc=false;updateTocLayout(); headerUI.btnReadEdit.classList.add('hidden');headerUI.btnReadCopy.classList.add('hidden');return sourceViewer(currentFile)}
                 hasToc = guessHasToc(currentFile.content);
                 updateTocLayout();
                 // 大文档：先让人看到点击有反应（侧边栏收起、显示「正在打开」），画出来了再开始重活。
                 // 切分和第一批渲染是同步的，不先画一帧的话，慢手机上连侧边栏都关不上，看起来像死机（2026-11-01 iPhone XS 反馈）
-                const openStart = performance.now(), openId = currentFile.id, openBig = !backToEditSpot && currentFile.content.length >= MIN_CHUNKED_CHARS;
+                const openStart = performance.now(), openId = currentFile.id, openBig = !backToEditSpot && complexDocument(currentFile.content);
                 if (openBig) {
                     renderChunked.firstAt = 0;
                     renderSeqs.set(readerContent, (renderSeqs.get(readerContent) || 0) + 1);   // 上一篇还在分块渲染的话，这里就让它作废，不等下面这一帧
@@ -1322,7 +1338,8 @@
                     if (currentState !== 'read' || !currentFile || currentFile.id !== openId) return;
                 }
                 // 从编辑页回来：回到刚才读到的位置。分块渲染时，内容一长到够得着那里就跳过去（不等全部渲染完），见 renderChunked
-                if (!(await renderMarkdown(currentFile.content, readerContent, backToEditSpot ? { restore: { pane: vRead, top: lastReadScroll } } : {}))) return;
+                const task=openBig?beginReading(currentFile.content.length):null;
+                try{if (!(await renderMarkdown(currentFile.content, readerContent, backToEditSpot ? { restore: { pane: vRead, top: lastReadScroll } } : {}))) return;}finally{if(task)endReading(task)}
                 if (currentState !== 'read') return;
                 generateTOC();
                 if (openBig) {
@@ -1338,11 +1355,12 @@
                 if (userScrolledReadSince(renderStartedAt)) posDirty = true;
             } else if (newState === 'edit') {
                 editingId = currentFile.id;
-                originalContent = currentFile.content;
+                originalContent = normalized(currentFile.content);
                 editorTextarea.value = currentFile.content;
                 editorTextarea.scrollTop = 0; previewPane.scrollTop = 0; cursorPlaced = false;
                 setEditTab(lsGet(EDIT_TAB_KEY) === 'split' ? 'split' : 'edit', false);
                 await restoreDraftIfAny();
+                if(currentState!=="edit"||currentFile?.id!==editingId)return;
                 tocPending = null;
                 if (editTocVisible()) generateEditTOC(true);
                 previewDirty = true;
@@ -1421,6 +1439,7 @@
             const unpinnedFolders = customFolders.filter(f => !f.isPinned);
             const renderFolders = [rootFolder, ...pinnedFolders, ...unpinnedFolders].filter(Boolean);
 
+            const grouped=new Map();for(const f of db.files){if(!grouped.has(f.folderId))grouped.set(f.folderId,[]);grouped.get(f.folderId).push(f)}
             renderFolders.forEach(folder => {
                 const group = document.createElement('div');
                 group.className = `folder-group ${folder.isOpen ? 'open' : ''}`;
@@ -1437,7 +1456,7 @@
                     <div class="folder-info">
                         <i class="fas fa-chevron-right"></i>
                         <i class="fas fa-folder folder-icon"></i>
-                        <span class="folder-name">${escapeHtml(folder.name)}</span>
+                        <span class="folder-name">${escapeHtml(paths.get(folder.id)||folder.name)}</span>
                     </div>
                     <div class="folder-actions">
                         <button class="folder-btn rename-btn" title="重命名"><i class="fas fa-pen"></i></button>
@@ -1475,6 +1494,7 @@
                         mutateDB(db => {
                             db.files.forEach(f => { if (f.folderId === fid) f.folderId = 'root'; });
                             db.folders = db.folders.filter(f => f.id !== fid);
+                        for(const x of db.folders)if(x.parent===fid)x.parent=folder.parent||null;
                         });
                     };
 
@@ -1505,6 +1525,7 @@
                             group.classList.remove('drag-before', 'drag-after');
                         });
                         group.addEventListener('drop', (e) => {
+                        if(e.dataTransfer.files?.length)return;
                             e.preventDefault();
                             e.stopPropagation(); // 别让全局的「拖入文件」处理再接一次
                             group.classList.remove('drag-before', 'drag-after');
@@ -1520,7 +1541,7 @@
                 const filesContainer = document.createElement('div');
                 filesContainer.className = 'folder-files';
 
-                let folderFiles = db.files.filter(f => f.folderId === folder.id);
+                let folderFiles=grouped.get(folder.id)||[];
                 // === 核心排序逻辑 ===
                 folderFiles.sort((a, b) => {
                     if (a.isPinned && !b.isPinned) return -1;
@@ -1532,47 +1553,19 @@
                     filesContainer.innerHTML = `<div style="padding: 10px 16px 10px 36px; font-size:12px; color:var(--text-secondary);">空文件夹</div>`;
                 }
 
-                folderFiles.forEach(file => filesContainer.appendChild(buildFileItem(file)));
+                if(folder.isOpen)appendPage(filesContainer,folderFiles.length,i=>buildFileItem(folderFiles[i]));
 
                 group.appendChild(header); group.appendChild(filesContainer); historyList.appendChild(group);
             });
         }
 
-        // 侧边栏搜索：标题或内容里包含关键词（不分大小写）。标题命中的排前面。
-        function renderSearchResults(db) {
-            // 用不分大小写的正则直接在原文里找，位置就是原文的位置。原来在 toLowerCase() 之后的文字里找、再拿位置去切原文，
-            // 有的字符转小写后长度会变（如土耳其文的 İ），摘要会切歪。
-            const re = new RegExp(searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
-            const findCI = (text) => { const m = re.exec(text); return m ? { index: m.index, len: m[0].length } : null; };
-            const folderName = id => (db.folders.find(f => f.id === id) || {}).name || '默认文件夹';
-            const hits = [];
-            db.files.forEach(file => {
-                const title = String(file.title || ''), content = String(file.content || '');
-                const inTitle = !!findCI(title);
-                const m = findCI(content);
-                if (!inTitle && !m) return;
-                let line = folderName(file.folderId);
-                if (m) {
-                    const start = Math.max(0, m.index - 12);
-                    line += ' · ' + (start > 0 ? '…' : '') + content.slice(start, m.index + m.len + 30).replace(/\s+/g, ' ');
-                }
-                hits.push({ file, inTitle, line });
-            });
-            hits.sort((a, b) => (b.inTitle - a.inTitle) || (b.file.timestamp - a.file.timestamp));
-            if (!hits.length) {
-                const empty = document.createElement('div'); empty.className = 'search-empty';
-                empty.textContent = `没有找到包含「${searchQuery}」的文档`;
-                historyList.appendChild(empty);
-                return;
-            }
-            hits.forEach(h => historyList.appendChild(buildFileItem(h.file, h.line)));
-        }
-        // 打字停顿 150ms 再搜：每搜一次要把整个库解析一遍、再逐篇查全文，库接近 5MB 时手机上每个按键都会卡
+
+        // 短暂停顿后查询后台索引
         let searchTimer = null;
         searchInput.addEventListener('input', () => {
             searchClear.classList.toggle('hidden', !searchInput.value);
             clearTimeout(searchTimer);
-            searchTimer = setTimeout(() => { searchQuery = searchInput.value.trim(); renderDrawer(); }, 150);
+            searchTimer = setTimeout(() => { searchQuery = searchInput.value.trim(); renderDrawer(); }, 42);
         });
         searchClear.onclick = () => {
             clearTimeout(searchTimer);
@@ -1662,30 +1655,14 @@
             showActionMenu([
                 { text: `对 "${file.title}" 进行操作`, isTitle: true },
                 { text: '重命名文档', icon: 'fas fa-pen', action: () => renameFile(id) },
-                { text: '下载为 .md 文件', icon: 'fas fa-download', action: () => { const f = getDB().files.find(x => x.id === id); if (f) downloadDoc(f); } },
+                item('下载为 .md 文件',async()=>{const f=await readDoc(id);if(f)downloadDoc(f)},'download'),
+                item(file.favorite?'取消收藏':'收藏文档',()=>mutateDB(db=>{const f=db.files.find(x=>x.id===id);if(f)f.favorite=!f.favorite}),'star'),
+                item('编辑标签',()=>tagsFor(new Set([id])),'tags'),
+                item('历史版本',()=>recovery('history',id),'clock-rotate-left'),
                 { text: file.isPinned ? '取消置顶' : '置顶文档', icon: `fas ${file.isPinned ? 'fa-unlink' : 'fa-thumbtack'}`, action: () => {
                     mutateDB(db => { const f = db.files.find(x => x.id === id); if (!f) return false; f.isPinned = !f.isPinned; });
                 }},
-                { text: '移动到...', icon: 'fas fa-exchange-alt', action: () => {
-                    const db = getDB();
-                    const cur = db.files.find(x => x.id === id);
-                    if (!cur) return;
-                    let moveOptions = [{ text: '选择目标文件夹', isTitle: true }];
-                    db.folders.forEach(targetFolder => {
-                        if (targetFolder.id !== cur.folderId) {
-                            const tid = targetFolder.id;
-                            moveOptions.push({
-                                text: targetFolder.name, icon: 'fas fa-folder',
-                                action: () => mutateDB(db => {
-                                    const f = db.files.find(x => x.id === id), t = db.folders.find(x => x.id === tid);
-                                    if (!f || !t) return false;
-                                    f.folderId = tid; t.isOpen = true;
-                                })
-                            });
-                        }
-                    });
-                    setTimeout(() => showActionMenu(moveOptions), 350);
-                }},
+                item('移动到...',()=>pickFolder(new Set([id]),file.folderId),'exchange-alt'),
                 { text: '删除文档', icon: 'fas fa-trash-alt', danger: true, action: () => deleteFile(id) }
             ]);
         }
@@ -1695,7 +1672,7 @@
             if (!file) return;
             const newTitle = await promptAsk('重命名文档', file.title, '完成');
             if (!newTitle) return;
-            if (!mutateDB(db => { const f = db.files.find(x => x.id === id); if (!f) return false; f.title = newTitle; })) return;
+            if (!await mutateDB(db => { const f = db.files.find(x => x.id === id); if (!f) return false; f.title = newTitle; })) return;
             if (currentFile && currentFile.id === id) {
                 currentFile.title = newTitle;
                 headerUI.headerTitle.textContent = currentState === 'edit' ? "编辑: " + newTitle : newTitle;
@@ -1706,9 +1683,9 @@
             const file = getDB().files.find(f => f.id === id);
             if (!file) return;
             const editingIt = currentState === 'edit' && currentFile && currentFile.id === id;
-            if (!(await confirmAsk(`删除文档「${file.title}」？`, editingIt ? '删除后无法恢复，正在编辑的修改也会一起丢弃。' : '删除后无法恢复。', '删除', true))) return;
-            if (!mutateDB(db => { db.files = db.files.filter(f => f.id !== id); })) return;
-            clearDraft(id); removeReadPos(id);
+            if (!(await confirmAsk(`删除文档「${file.title}」？`, editingIt ? '删除后可从回收站恢复，正在编辑的修改也会一起丢弃。' : '删除后可从回收站恢复。', '删除', true))) return;
+            if (!await mutateDB(db => { db.files = db.files.filter(f => f.id !== id); })) return;
+            removeReadPos(id);
             if (lsGet('mdr-last-doc') === id) lsRemove('mdr-last-doc');
             if (currentFile && currentFile.id === id) {
                 currentFile = null; lastReadFileId = null;
@@ -1776,8 +1753,9 @@
         headerUI.btnReadMore.onclick = () => {
             const isDark = document.body.getAttribute('data-theme') === 'dark';
             showActionMenu([
-                { text: '编辑文档', icon: 'fas fa-edit', action: () => switchState('edit') },
-                { text: '复制全文', icon: 'fas fa-copy', action: () => copyContent(null) },
+                item('文内查找',()=>{findInside('');el('find-text').focus()},'magnifying-glass'),
+                ...(currentFile.content instanceof Blob?[]:[{ text: '编辑文档', icon: 'fas fa-edit', action: () => switchState('edit') },
+                { text: '复制全文', icon: 'fas fa-copy', action: () => copyContent(null) }]),
                 { text: '下载为 .md 文件', icon: 'fas fa-download', action: () => downloadCurrent() },
                 { text: '放大字号', icon: 'fas fa-plus', action: () => changeFontScale(0.1) },
                 { text: '缩小字号', icon: 'fas fa-minus', action: () => changeFontScale(-0.1) },
@@ -1789,7 +1767,7 @@
         };
 
         // 手机编辑页底部那一排（电脑上不显示，电脑用顶栏的 取消 / 重置 / 保存）
-        document.getElementById('bar-edit-cancel').onclick = () => cancelEdit();
+        document.getElementById('bar-edit-cancel').onclick = () => cancelEdit(true);
         document.getElementById('bar-edit-reset').onclick = () => resetEdit();
         document.getElementById('bar-edit-save').onclick = () => saveEdit();
 
@@ -1863,191 +1841,26 @@
         headerUI.btnReadEdit.onclick = () => switchState('edit');
         headerUI.btnReadCopy.onclick = () => copyContent(headerUI.btnReadCopy);
         headerUI.btnReadDownload.onclick = () => downloadCurrent();
-        headerUI.btnEditSave.onclick = () => saveEdit(); headerUI.btnEditCancel.onclick = () => cancelEdit(); headerUI.btnEditReset.onclick = () => resetEdit();
+        headerUI.btnEditSave.onclick = () => saveEdit(); headerUI.btnEditCancel.onclick = () => cancelEdit(true); headerUI.btnEditReset.onclick = () => resetEdit();
 
         function downloadCurrent() {
             if (!currentFile) return;
-            const f = getDB().files.find(x => x.id === currentFile.id) || currentFile;
-            downloadDoc(f);
+            downloadDoc(currentFile);
         }
 
         // ================= 打开文档 / 离开编辑 =================
         // 所有「换一篇文档」的入口（侧边栏点文档、新建、导入、拖入、示例、首页继续阅读）都走这里，
         // 「有未保存修改先问一句」只在 confirmLeaveEdit 一处判断。原来侧边栏点文档、新建文档两条路
         // 没问就直接切走了，修改一声不响就没了（P1-1）。
-        async function openDoc(id, opts = {}) {
-            if (!opts.jump && !opts.force && currentState === 'read' && currentFile && currentFile.id === id) { closeDrawer(); return; }
-            if (!opts.skipConfirm && !(await confirmLeaveEdit())) return;
-            const file = getDB().files.find(f => f.id === id);
-            if (!file) { notify('这篇文档已经不在了'); renderDrawer(); renderHomeContinue(); return; }
-            currentFile = { ...file };
-            closeDrawer(); closeTocMobile();
-            await switchState('read');
-            if (opts.jump && currentState === 'read' && currentFile.id === id) {
-                const pos = getReadPos(id);
-                if (pos) { hideResumePill(); restoreReadPos(pos); }
-            }
-        }
 
-        // 编辑页有没保存的修改。没有「已经确认过」之类的标记：只要人还在编辑页、内容跟进来时不一样，
-        // 就算有未保存的修改，下次离开照样会问（关页面也照样拦）。
-        function hasUnsavedEdit() { return currentState === 'edit' && editorTextarea.value !== originalContent; }
-
-        // 正在编辑的是哪篇（进入编辑页时记下）。离开编辑页时 switchState 按它删草稿。
-        let editingId = null;
-
-        // 返回 true 表示可以离开编辑页（没改动 / 已保存 / 选了不保存）。选「不保存」时这里不删草稿：
-        // 调用方后面还可能半路放弃（新建时名字框点了取消、导入时同名点了取消），人还留在编辑页、改动还在，
-        // 草稿得留着；真正离开编辑页时 switchState 才删。
-        // 调用方拿到 true 之后，切换文档要走 skipConfirm（openDoc）或者直接 switchState，别再调一次本函数。
-        async function confirmLeaveEdit() {
-            if (!hasUnsavedEdit()) return true;
-            const v = await ask({
-                title: '有未保存的修改',
-                message: `「${currentFile.title}」的修改还没保存。`,
-                buttons: [
-                    { text: '保存', value: 'save', bold: true },
-                    { text: '不保存', value: 'discard', style: 'destructive' },
-                    { text: '取消', value: 'cancel', style: 'cancel' }
-                ]
-            });
-            if (v === 'save') return await commitEdit();
-            if (v === 'discard') return true;
-            return false;
-        }
-
-        // 把编辑框存进库。返回是否存上了。
-        // 2026-10-09：①只在存上之后才更新内存里的 currentFile（原来先改内存再存，存失败点「放弃」时阅读页显示的是
-        // 没存上的内容，之后关页面也不再提醒，P2-4）；②只改这一篇的内容和时间，标题/文件夹/置顶以库里最新的为准
-        //（原来整条用手里的旧副本覆盖，别的页面刚改的名字会被改回去）；③编辑期间别的页面保存过这篇，先问再覆盖。
-        async function commitEdit() {
-            const id = currentFile.id;
-            const content = editorTextarea.value;
-            const stored = getDB().files.find(f => f.id === id);
-            if (stored && stored.content !== originalContent && stored.content !== content) {
-                const v = await ask({
-                    title: '这篇文档在别处被改过',
-                    message: '你编辑期间，另一个页面（或数学公式阅读器）保存过这篇文档。直接保存会覆盖那边的修改。',
-                    buttons: [
-                        { text: '另存为新文档', value: 'copy', bold: true },
-                        { text: '覆盖保存', value: 'overwrite', style: 'destructive' },
-                        { text: '取消', value: 'cancel', style: 'cancel' }
-                    ]
-                });
-                if (v === 'copy') {
-                    const copy = createFile(currentFile.title + '（我的版本）', content, SAVE_FAIL_EDIT);
-                    if (!copy) return false;
-                    clearDraft(id);
-                    currentFile = { ...copy }; originalContent = content;
-                    return true;
-                }
-                if (v !== 'overwrite') return false;
-            }
-            const ok = mutateDB(db => {
-                const f = db.files.find(x => x.id === id);
-                // 编辑期间这篇在别处被删了：按原来的 id 存回去，修改不丢
-                if (!f) db.files.unshift({ id, title: currentFile.title, content, timestamp: Date.now(), isPinned: false, folderId: 'root' });
-                else { f.content = content; f.timestamp = Date.now(); }
-            }, SAVE_FAIL_EDIT);
-            if (!ok) return false;
-            currentFile = { ...ok.files.find(x => x.id === id) }; // ok 就是刚存进去的那个库
-            originalContent = content;
-            clearDraft(id);
-            return true;
-        }
-
-        async function saveEdit() { if (currentState !== 'edit') return; if (await commitEdit()) switchState('read'); }
-
-        // 关标签页 / 刷新 / 离开时有未保存修改就让浏览器拦一下（浏览器只显示它自己的通用提示文字；
-        // 这是唯一还用浏览器原生弹框的地方，网页没法自己画这个框）。iPhone 上这个拦截基本不起作用，靠下面的草稿兜底。
-        window.addEventListener('beforeunload', (e) => { if (hasUnsavedEdit()) { saveDraftNow(); e.preventDefault(); e.returnValue = ''; } });
-        async function cancelEdit() {
-            if (editorTextarea.value !== originalContent && !(await confirmAsk('放弃修改？', '这次的修改不会保存。', '放弃', true))) return;
-            clearDraft(currentFile.id);
-            switchState('read');
-        }
-        async function resetEdit() {
-            if (!(await confirmAsk('恢复到未修改前？', '编辑框会回到这次进入编辑时的内容。', '恢复', true))) return;
-            editorTextarea.value = originalContent;
-            clearDraft(currentFile.id);
-            // 整篇换了内容：目录要重做，之前在目录里点过的位置也作废（赋值 value 不会触发 input 事件）
-            tocPending = null;
-            if (editTocVisible()) generateEditTOC(true);
-            schedulePreview(true);
-        }
         function copyContent(btnRef) {
+            if(currentFile.content instanceof Blob)return notify('请下载原文件或选择当前页文字复制');
             navigator.clipboard.writeText(currentFile.content).then(() => {
                 if (btnRef) { btnRef.innerHTML = '<i class="fas fa-check"></i>'; setTimeout(() => btnRef.innerHTML = '<i class="fas fa-copy"></i>', 2000); }
                 else notify('已复制全文');
             }, () => notify('复制失败：浏览器不允许访问剪贴板'));
         }
 
-        // ================= 自动草稿 =================
-        // 原来只有点「保存」才存，iPhone 上关页面的拦截基本不起作用，误关页面、后台被杀改动就没了。
-        // 编辑时停顿 0.8 秒、切到后台、关页面时，把编辑框存成这篇的草稿（单独的键，不动文档库）；
-        // 下次进入这篇的编辑页会问要不要恢复，阅读页顶部也会提示。保存 / 放弃 / 删除时清掉。
-        const DRAFT_PREFIX = 'mdr-draft:';
-        let draftTimer = null;
-        let pendingDraftRestore = null; // 从阅读页的草稿条点「继续编辑」进来的那篇：直接恢复，不再问
-        function getDraft(id) {
-            try { const d = JSON.parse(localStorage.getItem(DRAFT_PREFIX + id) || 'null'); return d && typeof d.content === 'string' ? d : null; }
-            catch (_) { return null; }
-        }
-        // 用户明确做了决定（保存成功、放弃修改、删除这篇、丢弃草稿）时用：不管草稿是谁写的都删
-        function clearDraft(id) { clearTimeout(draftTimer); lsRemove(DRAFT_PREFIX + id); ownDraft = null; }
-        // 自动清理（离开编辑页、内容改回原样）时用：只删「这个页面自己写的那份」。草稿键跟姊妹站共用，
-        // 另一个标签页（或数学公式阅读器）可能刚给同一篇写了它自己的草稿，那份不是我们的，不能顺手删掉。
-        let ownDraft = null; // { id, raw }：这个页面最后一次写进去的草稿原文
-        function clearOwnDraft(id) {
-            clearTimeout(draftTimer);
-            if (ownDraft && ownDraft.id === id && lsGet(DRAFT_PREFIX + id) === ownDraft.raw) lsRemove(DRAFT_PREFIX + id);
-            ownDraft = null;
-        }
-        function scheduleDraftSave() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraftNow, 800); }
-        function saveDraftNow() {
-            clearTimeout(draftTimer);
-            if (currentState !== 'edit' || !currentFile) return;
-            const v = editorTextarea.value;
-            if (v === originalContent) { clearOwnDraft(currentFile.id); return; }
-            // 空间满了存不了草稿就算了，不打扰；真正点保存时会提示
-            const raw = JSON.stringify({ content: v, base: originalContent, title: currentFile.title, at: Date.now() });
-            if (lsSet(DRAFT_PREFIX + currentFile.id, raw)) ownDraft = { id: currentFile.id, raw };
-        }
-        async function restoreDraftIfAny() {
-            const id = currentFile.id;
-            const d = getDraft(id);
-            if (!d) { pendingDraftRestore = null; return; }
-            if (d.content === currentFile.content) { clearDraft(id); pendingDraftRestore = null; return; }
-            // 恢复了的草稿就算这次编辑自己的：之后选「不保存」离开时要一起删掉（clearOwnDraft 认的是 ownDraft）
-            const adopt = () => { editorTextarea.value = d.content; ownDraft = { id, raw: lsGet(DRAFT_PREFIX + id) }; };
-            if (pendingDraftRestore === id) { pendingDraftRestore = null; adopt(); return; }
-            const changed = d.base !== currentFile.content;
-            const v = await ask({
-                title: '有未保存的草稿',
-                message: `${fmtTime(d.at)} 编辑这篇时有修改没保存。` + (changed ? '\n注意：那之后这篇文档又被保存过，恢复草稿会以草稿为准。' : ''),
-                buttons: [{ text: '丢弃', value: 'discard', style: 'destructive' }, { text: '恢复草稿', value: 'restore', bold: true }]
-            });
-            if (currentState !== 'edit' || !currentFile || currentFile.id !== id) return;
-            // 按 Esc 关掉也当「恢复」：宁可多留一份，不能悄悄丢
-            if (v === 'discard') clearDraft(id);
-            else adopt();
-        }
-        function renderDraftBar() {
-            draftBarSlot.innerHTML = '';
-            if (!currentFile) return;
-            const d = getDraft(currentFile.id);
-            if (!d || d.content === currentFile.content) return;
-            const id = currentFile.id;
-            const bar = document.createElement('div'); bar.className = 'draft-bar';
-            const text = document.createElement('span'); text.className = 'dt';
-            text.textContent = `这篇有 ${fmtTime(d.at)} 未保存的草稿`;
-            const go = document.createElement('button'); go.type = 'button'; go.textContent = '继续编辑';
-            go.onclick = () => { pendingDraftRestore = id; switchState('edit'); };
-            const drop = document.createElement('button'); drop.type = 'button'; drop.className = 'danger'; drop.textContent = '丢弃';
-            drop.onclick = async () => { if (await confirmAsk('丢弃这份草稿？', '草稿里的修改会被删掉，文档本身不变。', '丢弃', true)) { clearDraft(id); renderDraftBar(); } };
-            bar.append(text, go, drop);
-            draftBarSlot.appendChild(bar);
-        }
         document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { saveDraftNow(); if (currentState === 'read') saveReadPos(); } });
         window.addEventListener('pagehide', () => { saveDraftNow(); if (currentState === 'read') saveReadPos(); });
 
@@ -2169,96 +1982,6 @@
             return `${base} (${i})`;
         }
 
-        // 选择框不加 accept 限制：iPhone 上给 accept 写 .md 这类扩展名，有的系统版本会把 .md 文件置灰选不了（不确定，
-        // 没法在电脑上验证），所以放开选择、选完再检查：不是文本的拒绝，扩展名不认识的先问一句（P3-3）。
-        async function processFileObj(file) {
-            if (!file) return;
-            const extOk = MD_EXT_RE.test(file.name);
-            const binaryType = /^(image|audio|video|font)\//.test(file.type) || /^application\/(pdf|zip|x-zip-compressed|x-rar|x-7z|msword|vnd\.)/.test(file.type);
-            if (!extOk && binaryType) { showAlert('不能打开这个文件', `「${file.name}」不是文本文件。\n能打开的是 Markdown（.md）和纯文本（.txt）文件。`); return; }
-            if (file.size > 8 * 1024 * 1024) { showAlert('文件太大', `「${file.name}」有 ${(file.size / 1048576).toFixed(1)} MB，浏览器本地存储一共只有 5MB 左右，存不下。`); return; }
-            let bytes;
-            try { bytes = new Uint8Array(await file.arrayBuffer()); }
-            catch (e) { showAlert('读取失败', `「${file.name}」读不出来。`); return; }
-            if (looksBinary(bytes)) { showAlert('不能打开这个文件', `「${file.name}」不是文本文件（里面有二进制内容）。\n能打开的是 Markdown（.md）和纯文本（.txt）文件。`); return; }
-            const text = decodeText(bytes);
-            if (!extOk && !(await confirmAsk('这不是 .md 文件', `「${file.name}」会按纯文本打开，继续吗？`, '打开'))) return;
-            // 文件确认能打开了，再问编辑页那边要不要保存（编辑到一半拖了个文件进来 / 点了导入）
-            if (!(await confirmLeaveEdit())) return;
-
-            const baseTitle = file.name.replace(/\.[^/.]+$/, "") || file.name;
-            const db = getDB();
-            const same = db.files.filter(f => f.title === baseTitle);
-            if (same.length) {
-                // 一模一样的已经在库里：直接打开那篇，不再存第二份
-                const identical = same.find(f => f.content === text);
-                if (identical) { notify('库里已经有这篇，直接打开'); await openDoc(identical.id, { skipConfirm: true }); return; }
-                // 同一个文件导入两次原来会出现两份（O-10）
-                const v = await ask({
-                    title: '已有同名文档',
-                    message: `库里已经有「${baseTitle}」，内容跟这个文件不一样。`,
-                    buttons: [
-                        { text: '另存一份', value: 'copy', bold: true },
-                        { text: '覆盖原文档', value: 'overwrite', style: 'destructive' },
-                        { text: '取消', value: 'cancel', style: 'cancel' }
-                    ]
-                });
-                if (v === 'overwrite') {
-                    const target = same.slice().sort((a, b) => b.timestamp - a.timestamp)[0];
-                    const ok = mutateDB(db => {
-                        const f = db.files.find(x => x.id === target.id);
-                        if (!f) return false;
-                        f.content = text; f.timestamp = Date.now();
-                    }, IMPORT_FAIL);
-                    if (ok) { clearDraft(target.id); removeReadPos(target.id); if (currentFile && currentFile.id === target.id) lastReadFileId = null; await openDoc(target.id, { skipConfirm: true, force: true }); }
-                    return;
-                }
-                if (v !== 'copy') return;
-            }
-            // 起名要用此刻最新的库：上面弹框等着用户点的时候，别的标签页可能刚好存了同名的「xx (2)」
-            const created = createFile(uniqueTitle(baseTitle, getDB()), text, IMPORT_FAIL);
-            if (!created) return;
-            await openDoc(created.id, { skipConfirm: true });
-        }
-
-        // 原有的 input onchange 触发
-        function handleFile(e) {
-            const f = e.target.files[0];
-            if (e.target) e.target.value = '';
-            processFileObj(f);
-        }
-        document.getElementById('file-upload-home').onchange = handleFile;
-        document.getElementById('file-upload-drawer').onchange = handleFile;
-
-        // ================= 新增：全局拖拽文件监听逻辑 =================
-        document.addEventListener('dragover', (e) => {
-            e.preventDefault(); // 必须阻止默认行为，否则鼠标会显示“禁止拖拽”图标
-        });
-
-        document.addEventListener('drop', (e) => {
-            e.preventDefault(); // 必须阻止默认行为，否则浏览器会直接离开当前页面去打开文件
-            if (dialogOpen) return;
-            if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                processFileObj(e.dataTransfer.files[0]);
-            }
-        });
-
-        // ================= 备份与恢复 =================
-        // 文档只存在这个浏览器里：换手机、清缓存都会丢；iPhone Safari 还会在「累计 7 个用 Safari 的日子里没打开过本站」后
-        // 清掉本站的 localStorage（WebKit 官方博客 2020《Full Third-Party Cookie Blocking and More》）。
-        // 导出成一个 .json 文件自己存好，随时能恢复（审查报告 P1-3 / O-1）。
-        document.getElementById('menu-backup').onclick = () => {
-            const last = lsGet('mdr-last-export');
-            const count = getDB().files.length;
-            showActionMenu([
-                { text: `共 ${count} 篇 · ` + (last ? `上次导出：${fmtTime(Number(last))}` : '还没导出过'), isTitle: true },
-                { text: openStatsLine(), isTitle: true },
-                { text: '导出全部文档（备份文件）', icon: 'fas fa-file-export', action: () => exportAll() },
-                { text: '从备份文件恢复', icon: 'fas fa-file-import', action: () => fileRestoreInput.click() },
-                { text: '为什么要备份', icon: 'fas fa-circle-info', action: () => showAlert('为什么要备份', '文档只存在这个浏览器里：换手机、清除浏览器数据都会丢。\niPhone 的 Safari 在你连续 7 个使用 Safari 的日子里都没打开过本站时，会自动清空本站数据。\n把本站「添加到主屏幕」再用，可以避开这条自动清理；定期导出一份备份最保险。') }
-            ]);
-        };
-        // 版本和最近一次打开大文档的耗时：真机上排查「是不是还在跑旧版、到底卡在哪一段」，不用连电脑
         function openStatsLine() {
             let line = '版本 ' + APP_BUILD;
             try {
@@ -2267,189 +1990,11 @@
             } catch (_) {}
             return line;
         }
-        function exportAll() {
-            const db = getDB();
-            const payload = { app: 'markdown-reader', format: 1, exportedAt: new Date().toISOString(), db };
-            downloadText(`markdown-reader-备份-${dateStamp()}.json`, JSON.stringify(payload, null, 2), 'application/json');
-            lsSet('mdr-last-export', String(Date.now()));
-            notify(`已导出 ${db.files.length} 篇文档`);
-        }
-        fileRestoreInput.onchange = (e) => {
-            const f = e.target.files[0];
-            e.target.value = '';
-            if (f) restoreFromFile(f);
-        };
-        // 备份里的一条文档：字段齐全、类型对才收；id 统一成字符串
-        function normalizeBackupFile(f, folderIds) {
-            if (!f || (typeof f.id !== 'string' && typeof f.id !== 'number') || typeof f.content !== 'string') return null;
-            return {
-                id: String(f.id), title: typeof f.title === 'string' && f.title ? f.title : '未命名文档', content: f.content,
-                timestamp: Number(f.timestamp) || Date.now(), isPinned: !!f.isPinned,
-                folderId: folderIds.has(f.folderId) ? f.folderId : 'root'
-            };
-        }
-        async function restoreFromFile(file) {
-            let data;
-            try { data = JSON.parse(await file.text()); }
-            catch (_) { showAlert('不是有效的备份文件', `「${file.name}」读不出来。备份文件是本站「导出全部文档」生成的 .json 文件。`); return; }
-            let src = data && data.db ? data.db : data;
-            if (Array.isArray(src)) src = { folders: [], files: src };   // 很早的版本只存了一个文件数组
-            if (!src || !Array.isArray(src.files)) { showAlert('不是有效的备份文件', `「${file.name}」里没有找到文档列表。`); return; }
-            const folders = (Array.isArray(src.folders) ? src.folders : []).filter(f => f && typeof f.id === 'string' && f.id !== 'root' && typeof f.name === 'string')
-                .map(f => ({ id: f.id, name: f.name, isOpen: true, isPinned: !!f.isPinned }));
-            const cur = getDB();
-            const folderIds = new Set(['root', ...folders.map(f => f.id), ...cur.folders.map(f => f.id)]);
-            const files = src.files.map(f => normalizeBackupFile(f, folderIds)).filter(Boolean);
-            if (!files.length) { showAlert('备份是空的', `「${file.name}」里没有可恢复的文档。`); return; }
-            if (!(await confirmLeaveEdit())) return;
-            const v = await ask({
-                title: '从备份恢复',
-                message: `备份里有 ${files.length} 篇文档、${folders.length} 个文件夹。\n「合并」：只添加没有的，备份里更新的那篇会替换掉旧的。\n「替换全部」：先清空现在的 ${cur.files.length} 篇，再换成备份里的。`,
-                buttons: [
-                    { text: '合并', value: 'merge', bold: true },
-                    { text: '替换全部', value: 'replace', style: 'destructive' },
-                    { text: '取消', value: 'cancel', style: 'cancel' }
-                ]
-            });
-            if (v !== 'merge' && v !== 'replace') return;
-            if (v === 'replace' && !(await confirmAsk('确定替换全部？', `现在的 ${cur.files.length} 篇文档会被删掉，无法撤销。没备份过的话，建议先取消、导出一份。`, '替换', true))) return;
-            let added = 0, updated = 0;
-            const ok = mutateDB(db => {
-                if (v === 'replace') {
-                    const root = db.folders.find(f => f.id === 'root') || { id: 'root', name: '默认文件夹', isOpen: true };
-                    db.folders = [root, ...folders];
-                    db.files = files.map(f => ({ ...f, folderId: f.folderId === 'root' || folders.some(x => x.id === f.folderId) ? f.folderId : 'root' }));
-                    added = files.length;
-                    return;
-                }
-                folders.forEach(bf => { if (!db.folders.some(f => f.id === bf.id)) db.folders.push(bf); });
-                files.forEach(bf => {
-                    const ex = db.files.find(f => f.id === bf.id);
-                    if (!ex) { db.files.push(bf); added++; }
-                    else if (bf.timestamp > (ex.timestamp || 0) && (bf.content !== ex.content || bf.title !== ex.title)) {
-                        ex.title = bf.title; ex.content = bf.content; ex.timestamp = bf.timestamp; updated++;
-                    }
-                });
-            }, '浏览器本地存储空间已满（或被禁用），备份没有恢复进来。\n请删掉一些不用的文档后重试。');
-            if (!ok) return;
-            closeDrawer();
-            notify(v === 'replace' ? `已恢复 ${added} 篇文档` : `新增 ${added} 篇，更新 ${updated} 篇`, 2600);
-            // 离开编辑页已经确认过了（上面的 confirmLeaveEdit），恢复完不再停在编辑页
-            const still = currentFile && getDB().files.find(f => f.id === currentFile.id);
-            if (currentState !== 'home' && !still) { currentFile = null; lastReadFileId = null; switchState('home'); }
-            else if (currentState === 'edit') { currentFile = { ...still }; lastReadFileId = null; switchState('read'); }
-            else onExternalDBChange(true);
-        }
 
-        // ================= 多个标签页 / 姊妹站同时开着 =================
-        // 另一个标签页（或数学公式阅读器）改了文档库时，浏览器会给这边发 storage 事件：
-        // 刷新侧边栏和当前文档的信息。编辑中的内容不动，保存时 commitEdit 会发现冲突并让你选。
-        window.addEventListener('storage', (e) => {
-            if (e.storageArea && e.storageArea !== localStorage) return;
-            if (e.key === DB_KEY || e.key === null) onExternalDBChange(false);
-        });
-        function onExternalDBChange(fromRestore) {
-            if (!folderDragging) renderDrawer();
-            if (currentState === 'home') { renderHomeContinue(); return; }
-            if (!currentFile) return;
-            const f = getDB().files.find(x => x.id === currentFile.id);
-            if (!f) {
-                if (currentState === 'read') { notify('这篇文档已在另一个页面被删除', 2600); }
-                return; // 编辑中：保存时会按原 id 存回去
-            }
-            if (f.title !== currentFile.title) {
-                currentFile.title = f.title;
-                headerUI.headerTitle.textContent = currentState === 'edit' ? "编辑: " + f.title : f.title;
-            }
-            if (currentState === 'read' && f.content !== currentFile.content) {
-                currentFile = { ...f };
-                disablePosSave();
-                // 原地换内容（inPlace）：换上新内容那一刻的滚动位置保持不动（renderMarkdown 里处理）；
-                // 大文档先在页面外分块渲染好、再一次换上，不会整段卡住
-                const renderStartedAt = performance.now();
-                renderMarkdown(f.content, readerContent, { inPlace: { pane: vRead } }).then(ok => {
-                    if (!ok || currentState !== 'read') return;
-                    generateTOC(); updateTocActive(); renderDraftBar(); enablePosSaveSoon();
-                    // 页面外渲染那几秒里人还在旧内容上滑：照常记下读到哪（第二轮审查查出这条路径漏了）
-                    if (userScrolledReadSince(renderStartedAt)) posDirty = true;
-                });
-                if (!fromRestore) notify('已同步另一个页面的修改');
-            } else if (currentState === 'read') {
-                currentFile = { ...f };
-            }
-        }
-
-        // ================= Markdown 渲染及其他逻辑 =================
-        // 每个目标容器一个渲染序号。renderMarkdown 里有 await（按需加载语言包、Mermaid），
-        // 连续打字时前一次可能还没跑完下一次就开始了；没有这个序号的话，先开始、后结束的那次
-        // 会把旧内容盖回预览上（典型场景：刚敲出 ```kotlin 触发下载语言包，下一个字符的渲染
-        // 先完成，语言包到了之后上一次的渲染再把旧文本写回去）。
         const renderSeqs = new WeakMap();
         let lastRenderCost = 0; // 上一次编辑预览「解析 + 写进页面」花了多少毫秒，决定下一次要不要等打字停顿
 
-        // 返回 false 表示这次渲染已经被更新的一次取代、中途放弃了
-        async function renderMarkdown(text, target, opts = {}) {
-            const seq = (renderSeqs.get(target) || 0) + 1;
-            renderSeqs.set(target, seq);
-            const stale = () => renderSeqs.get(target) !== seq;
-            const body = stripFrontMatter(text);
-            await ensureCodeLanguagesLoaded(body);
-            if (stale()) return false;
 
-            // 安全约束（不能改）：产出 HTML 的永远是完整的 marked.parse()——marked.use() 注册的
-            // postprocess 钩子（DOMPurify.sanitize，防止 .md 文件里夹带的 <script>/onerror 被执行）
-            // 只在这条完整流水线上生效。marked.lexer()+marked.parser([token]) 逐块渲染不会触发
-            // 这个钩子（实测过：同一段带 onerror 的内容，marked.parse() 正确剥离，逐块渲染原样漏过去）。
-            //
-            // 编辑预览要做光标同步，需要知道每一块对应源码第几行：打开 markBlocks，让
-            // processAllTokens 钩子在每个顶层块前插一个空的行号标记（见上面 annotateBlocks 的说明）。
-            // 标记也在 marked.parse 里生成、同样经过 DOMPurify，不引入任何未净化的 HTML。
-            const isPreview = target === editorPreview;
-            const t0 = performance.now();
-            // 阅读页的大文档：切成若干块、分时间片一块块渲染，页面不再整段卡死（见 renderChunked）。
-            // 编辑预览、小文档、带脚注的文档照旧一次渲染完。
-            const chunks = isPreview ? null : splitForChunkedRender(body);
-            if (chunks && !opts.inPlace) return renderChunked(chunks, target, stale, opts.restore);
-            if (chunks) {
-                // opts.inPlace：原地换掉正在看的这篇（另一个标签页改了它）。先分块渲染到一个不在页面上的容器里
-                // （不卡、也不用排版），全部好了再一次换上去，人看到的是旧内容直接变成新内容。
-                // 滚动位置在这里处理（换上那一刻的位置保持不动），调用方不要再设——在调用方用渲染前记下的位置去设，会把人在旧内容上滑到的地方冲掉。
-                // 第一版这里走的是整篇一次渲染，大文档照样卡几秒（审查查出）。
-                const off = document.createElement('div');
-                if (!(await renderChunked(chunks, off, stale, null, true))) return false;
-                const frag = document.createDocumentFragment();
-                while (off.firstChild) frag.appendChild(off.firstChild);
-                const keep = opts.inPlace.pane.scrollTop;   // 换上那一刻的位置：渲染期间人可能还在旧内容上滑
-                target.replaceChildren(frag);
-                setReadScrollTop(opts.inPlace.pane, keep);
-                const graphs = Array.from(target.querySelectorAll('.mermaid[data-source]'));
-                if (graphs.length && !stale()) await runMermaid(graphs, stale);
-                return !stale();
-            }
-            markBlocks = isPreview;
-            markBlocksOut = [];
-            let html;
-            try { html = marked.parse(body); } finally { markBlocks = false; }
-            const blocks = markBlocksOut;
-            const keepTop = opts.inPlace ? opts.inPlace.pane.scrollTop : null;
-            target.innerHTML = html;
-            if (keepTop !== null) setReadScrollTop(opts.inPlace.pane, keepTop);
-
-            // 2026-08-02 用户实测反馈"左边点光标右边定位非常不精准"：只给顶层块打标粒度太粗，
-            // 一个章节的十几道题是一个列表、也就是一个块。所以列表项、嵌套列表项、表格行各自
-            // 再打上起始行号，粒度细到"源码一行"。只读 token 的 raw 算行号，不生成任何 HTML。
-            if (isPreview) tagBlockDetails(target, blocks, markSrc);
-
-            decorateRendered(target, new Set());
-            if (isPreview) lastRenderCost = performance.now() - t0;
-
-            if (convertMermaid(target) && !stale()) await runMermaid(Array.from(target.querySelectorAll('.mermaid[data-source]')), stale);
-            if (opts.restore && !stale()) setReadScrollTop(opts.restore.pane, opts.restore.top);
-            return !stale();
-        }
-
-        // marked.parse 出来、已经净化过的 HTML 放进 DOM 之后的加工：标题锚点、外链、代码块的复制按钮和行号。
-        // root 可以是整个正文，也可以是分块渲染时还没挂上去的一块（usedSlugs 跨块共用，同名标题照样编号 -1、-2）。
         function decorateRendered(root, usedSlugs) {
             // 标题锚点：使用 GitHub 风格 slug，支持文档内 [文字](#标题) 跳转。
             // 脚注区自带的「脚注」标题已经有 id（脚注链接靠它），不动。
@@ -2520,358 +2065,6 @@
             return mermaidBlocks.length > 0;
         }
 
-        // ================= 大文档分块渲染（阅读页） =================
-        // 2026-10-30：2.6 MB 的文档打开时主线程整段卡 3.8 秒（Chrome）/ 5.3 秒（Playwright WebKit），期间点哪都没反应。
-        // 卡的是三件事一口气做完：marked 把整篇解析成 HTML、DOMPurify 把整篇 HTML 净化一遍、浏览器把 1.5 万个元素一次排版。
-        // 做法学 CodeMirror 6：它的解析器就在主线程上跑，但按时间片来——一次最多干二三十毫秒就把主线程让出来
-        // （@codemirror/language 源码里的 Work 常量：Apply = 20、MinSlice = 25 ms，空闲时用 requestIdleCallback 接着做）。
-        //   ① 按 marked 自己的块级切分（只切块、不解析行内、不出 HTML）找出顶层块之间所有能切开的地方；
-        //   ② 拼成一批批，每批各走一遍完整的 marked.parse——postprocess 里的 DOMPurify 照常净化，XSS 安全约束不变；
-        //      加工（标题锚点、代码块按钮）在还没挂上去的那批上做完，再整批挂到正文末尾；
-        //   ③ 一个时间片里能做几批做几批，满 SLICE_MS 就让出一帧：这一帧里浏览器排版刚挂上的内容、响应滚动和点击。
-        // 第一屏几十毫秒就出来，后面的边读边往下长。整篇渲染完以后，正文的 HTML 跟原来一次渲染出来的逐字相同（对比测试钉着）。
-        //
-        // 下面这几种不切（返回 null，照旧整篇一次渲染）：
-        //   · 不到一个时间片就能做完的小文档（MIN_CHUNKED_CHARS）；
-        //   · 有脚注定义的——脚注编号全文统一、脚注区在文末，分开解析会每块各编各的；
-        //   · 一个能切的地方都没有的。
-        // 已知局限：单独一块就特别大的（几 MB 的一张表、一个代码块）没法再切，那一块仍然一次做完。
-        //
-        // 每块多大不写死：同样 16K 字，纯文字解析 + 净化约 5 ms，满是公式的要 500 ms（KaTeX 排版慢几十倍，2026-10-30 实测）。
-        // 所以先在「每一个能切的地方」都切开（pieces），渲染时再按刚才实测的速度（毫秒/字）决定下一批拼几块，
-        // 让每一批大约 BATCH_MS；一个时间片满 SLICE_MS 就让出一帧。
-        // SLICE_MS：解析在页面外，让出很便宜，所以时间片固定。浏览器把超过 50 ms 的任务算「长任务」（W3C Long Tasks 规范），取 40 ms 留点余量。
-        // 2026-11-02 实测 2.5 MB 文档：16 ms 总时长多约 0.6 秒，40 ms 总时长和最长任务都接近上一版；原来按重排时间放大到 150 ms，最长任务 500 ms。
-        // MAX_BATCH_MS：批下限 MIN_BATCH_CHARS 最多把一批撑到多久。80 ms 是实测定的、没有官方出处：150 ms 时公式文档的长任务到 450 ms，普通文档在慢设备上切太碎的问题 80 ms 也挡得住。
-        const SLICE_MS = 40, BATCH_MS = 8, MAX_BATCH_MS = 80;
-        let MIN_BATCH_CHARS = 16 * 1024;
-        const MAX_FLUSH_CHARS = 64 * 1024;   // 一次最多挂这么多。加了等帧之后 64K 比 128K 总时长和最长任务都好（2026-11-02 实测）
-        const APP_BUILD = '2026-11-02a';   // 改 index.html 上线时手动改，真机靠它认版本
-        const MIN_CHUNKED_CHARS = 32 * 1024;
-        let blockLexMarked = null;
-        // 「探针」：一个永远不匹配的块级扩展。marked 每认一个块之前都先问一遍块级扩展（会把剩下的原文和正在填的 token 数组传进来），
-        // 借这一下记下：这一块从原文第几个字开始、此刻顶层已经有几个 token、已经认到几个链接定义。
-        // 只记顶层（传进来的数组就是我们给的那一个）；引用块、列表里面的不记。
-        // 不能拿 token 的 raw 拼回原文来找边界：marked 15 不把链接定义放进 token 列表，被截断的段落续行合并时 raw 还会多插一个换行。
-        // 链接定义数不能每块现数 Object.keys(links)：块数 × 定义数，平方级（审查实测 5000 个定义的文档切分卡 2.9 秒）。
-        // 改成下面 def 分词器每认出一个定义就记一笔（probeDefs），探针只读它的长度。
-        let probeTop = null, probeLog = null, probeDefs = null;
-        const chunkProbeExtension = {
-            name: 'chunkProbe',
-            level: 'block',
-            tokenizer(src, tokens) {
-                if (tokens === probeTop) probeLog.push(src.length, tokens.length, probeDefs.length);
-                return undefined;
-            }
-        };
-        // 只给切分用的那个实例：照原样认链接定义（直接调 marked 自带的实现），认出一个就记下它的名字和原文
-        const chunkDefTokenizer = {
-            def(src) {
-                const t = marked.Tokenizer.prototype.def.call(this, src);
-                if (t && probeDefs) probeDefs.push(t);
-                return t;
-            }
-        };
-        // 链接名按 marked 的规则规范化（转小写、连续空白并成一个空格），引用和定义两边用同一个函数
-        const normLabel = s => s.toLowerCase().replace(/\s+/g, ' ');
-        // 返回 { pieces, head }：pieces 按顺序拼起来就是原文，相邻两片之间都是能切开分别解析的地方；
-        // head 是每批开头要补上的链接定义（没有就是空串）。不切时返回 null。
-        function splitForChunkedRender(body) {
-            if (body.length < MIN_CHUNKED_CHARS) return null;
-            // 脚注定义：行首（前面可以有引用块的 > 和列表标记）出现 [^名字]: 就不切。
-            // 写在引用块、列表里的 `> [^1]: …` 第一版漏了，被当成链接定义补到每一批开头、每批各冒出一个脚注区（第二轮审查查出）；
-            // 第二版改成「文中任何位置」，代码里的 /[^a-z]:/ 也算，技术文档整篇不切（第三轮审查查出）。
-            // 下面分完词还有一道：以 marked 登记的链接表为准（见 defs 那里）
-            // 引用块和列表可以任意顺序套（`1. > [^1]: …`）。下面链接表那道兜不住这种：定义内容有空格时不是合法的链接定义，不会登记
-            if (/^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[\^[^\]\n]+\]:/m.test(body)) return null;
-            // 跟编辑页目录的 tocMarked 一样用单独的实例，只带会影响「块怎么切」的公式扩展（没有自己的状态）和探针。
-            // 不能用全局 marked 的分词：脚注扩展把状态存在自己身上，只有完整的 marked.parse 才复位（见 sourceHeadings 的说明）。
-            // 探针放最后：marked 把后注册的块级扩展排在前面先问，探针得排第一个才每块都问得到。
-            blockLexMarked = blockLexMarked || new marked.Marked({ gfm: true, breaks: true }, { extensions: [mathBlockExtension, mathExtension, chunkProbeExtension], tokenizer: chunkDefTokenizer });
-            const src = body.replace(/\r\n|\r/g, '\n');
-            const lexer = new marked.Lexer(blockLexMarked.defaults);
-            const top = [];
-            probeTop = top; probeLog = []; probeDefs = [];
-            try { lexer.blockTokens(src, top); }   // 只切块：不跑行内分词，也不产出 HTML
-            finally { probeTop = null; }
-            const log = probeLog, defTokens = probeDefs; probeLog = null; probeDefs = null;
-            log.push(0, top.length, defTokens.length);
-            // 第 j 步：从原文 start[j] 开始认一块；cnt[j] 是认之前顶层已有几个 token
-            const n = log.length / 3 - 1;
-            const start = j => src.length - log[3 * j], cnt = j => log[3 * j + 1];
-            if (n < 1 || start(0) !== 0) return null;
-            // 链接定义：以 marked 最终登记的链接表（lexer.tokens.links）为准，每个名字找出真正被登记的那一条的原文，
-            // 渲染时按需补给每一批。不能直接拿分词器认出来的全部定义：marked 15 里「紧跟在段落后面」的定义分词器也认，
-            // 但那种会并进段落当正文、不登记（审查修复时我自己差点带进这个错：会补出整篇里本来没有的链接）。
-            // 同名的只登记第一条（CommonMark），按 href + title 对上被登记的那条。
-            // 写在列表、引用块里的定义一样登记在这张全局表里，所以照样能补（第一版遇到这种整篇不切）。
-            const reg = lexer.tokens.links;
-            // 切分用的实例没装脚注扩展，脚注定义会被当成名字以 ^ 开头的链接定义登记下来（代码块里的不会）。有就不切
-            if (Object.keys(reg).some(k => k.charCodeAt(0) === 94)) return null;
-            const defs = new Map();
-            for (const t of defTokens) {
-                const r = reg[t.tag];
-                if (r && !defs.has(t.tag) && r.href === t.href && r.title === t.title) defs.set(t.tag, t.raw.trim());
-            }
-            if (defs.size !== Object.keys(reg).length) return null;   // 有登记了的却没对上原文（按理不会）：不切
-            // markdown 这一层能在第 j 步之前切开的条件：这一步新加了一个 token——也就是没有「接到上一个 token 后面」
-            // （单个换行并进上一块、被截断的段落续上、链接定义、相邻的 text 合并）。
-            // 上一步并进了上一块没关系：它的内容留在前一片里，切口之后的解析不受影响。
-            // 第一版还要求「上一步也新加了 token」，段落被 $$ 截断后 marked 会单独吃掉一个换行（并进上一块），
-            // 这种文档于是一处都切不了（2026-10-31 查出；随机对比测试 chunkFuzz 钉着放宽后的结果）。
-            // HTML 那一层（切口在不在没闭合的 <details>、<b> 里）这里不管，交给 renderChunked 用浏览器自己的解析器当场核对（见 BATCH_PROBE）。
-            // 也不切在空行块前面：空行本来什么都不输出，切在它前面，这一片就以「后面没有空行的段落」结尾，
-            // renderChunked 的探针会被当成段落续行吞进去、判成不干净，反复并批（2026-10-31 量到几秒的长任务）。切在空行后面。
-            const pieces = [];
-            let from = 0;
-            for (let j = 1; j < n; j++) {
-                // 只切在行首：start() 截在缩进的「  $$」前面时，前面的空格留在上一块里，切口在行中间。
-                // 探针得接在一行开头才能当 HTML 块；原来在这种地方补一个换行，那几个空格就变成了空白行、改了上一段的输出（第二轮审查查出）
-                if (cnt(j + 1) > cnt(j) && top[cnt(j)].type !== 'space' && src.charCodeAt(start(j) - 1) === 10) { pieces.push(src.slice(from, start(j))); from = start(j); }
-            }
-            pieces.push(src.slice(from));
-            if (pieces.length < 2) return null;
-            return { pieces, defs };
-        }
-        // 引用式链接 [文字][名字] 的定义可能写在别的批里：每批开头补上「这一批里出现过的名字」对应的定义（定义本身不显示任何东西）。
-        // 只补用得到的：全补的话 5000 个定义的文档每批都要把 167 KB 的定义重新解析一遍（审查查出）。
-        // 方括号里的东西都当候选名字，多补了也不影响显示。名字里本身带方括号或反斜杠的定义（极少见）每批都补，免得漏。
-        // 必须补在开头：同名定义按 CommonMark 是「第一个算数」，补在开头的就是全文第一个；
-        // 补在末尾还会被前面的 HTML 块把隔开用的空行吞进去，多出空白（2026-10-30 对比测试查出这两处）。
-        function defsHeadFor(text, defs) {
-            if (!defs.size) return '';
-            const used = new Set();
-            const re = /\[((?:[^\[\]\\]|\\.)+)\]/g;
-            let m;
-            while ((m = re.exec(text))) { const k = normLabel(m[1]); used.add(k); used.add(k.trim()); }
-            // 按名字查表，不遍历全部定义（遍历的话又是「批数 × 定义数」）。不同名字的定义谁先谁后不影响结果
-            if (!defs.special) defs.special = [...defs].filter(([tag]) => /[\[\]\\]/.test(tag)).map(([, raw]) => raw);
-            const out = defs.special.slice();
-            for (const k of used) { const raw = defs.get(k); if (raw !== undefined && !/[\[\]\\]/.test(k)) out.push(raw); }
-            return out.length ? out.join('\n') + '\n\n' : '';
-        }
-        // 让出主线程：把后面的活排成一个新任务。两个任务之间浏览器通常会处理排着的点击、滚动，到了该出帧的时候也会画一帧，
-        // 所以平时不专门等下一帧（原来用 requestAnimationFrame 等，JS 加排版一过 16 ms 就错过这一帧、白等一整帧，实测总时长翻倍）。MessageChannel 不像 setTimeout 连着用会被压到至少 4 ms。
-        const yieldChannel = new MessageChannel(), yieldQueue = [];
-        yieldChannel.port1.onmessage = () => { const r = yieldQueue.shift(); if (r) r(); };
-        // 但规范其实没有保证「两个任务之间一定出帧」：什么时候画由浏览器决定。上面只在电脑上量过。
-        // iPhone XS 反馈从点开到看见内容整整冻住 1 分 50 秒（2026-11-01），连侧边栏都没关上，所以加一道保底：
-        // 让出过、还超过 MAX_NO_PAINT_MS 没出过帧，就真的等一帧。只看「让出之后帧来没来」，自己跑得久不算。
-        const MAX_NO_PAINT_MS = 100;
-        let lastFrameAt = 0, lastYieldAt = 0, frameArmed = false;
-        function armFrameWatch() {
-            if (frameArmed) return;
-            frameArmed = true;
-            requestAnimationFrame(() => { frameArmed = false; lastFrameAt = performance.now(); });
-        }
-        // 等到内容真的画出来：rAF 在绘制之前跑，所以要再排一个任务才算画完。页面在后台时 rAF 不跑，有超时兜底
-        function nextPaint() {
-            return new Promise((resolve) => {
-                let done = false;
-                const finish = () => { if (done) return; done = true; lastFrameAt = performance.now(); resolve(); };
-                requestAnimationFrame(() => { yieldQueue.push(finish); yieldChannel.port2.postMessage(0); });
-                setTimeout(finish, 300);
-            });
-        }
-        function yieldToBrowser() {
-            armFrameWatch();
-            const now = performance.now(), starved = !document.hidden && lastFrameAt && lastFrameAt < lastYieldAt && now - lastFrameAt > MAX_NO_PAINT_MS;
-            lastYieldAt = now;
-            if (starved) return nextPaint();
-            return new Promise((resolve) => { yieldQueue.push(resolve); yieldChannel.port2.postMessage(0); });
-        }
-        // 占位是一个单独的 HTML 块，后面空一行再接正文；marked 原样输出 HTML 块，连同结尾的两个换行
-        const BATCH_SENTINEL = '<div data-mdr-batch></div>\n\n';
-        function dropBatchSentinel(box) {
-            const s = box.firstChild;
-            if (!(s && s.nodeType === 1 && s.hasAttribute('data-mdr-batch'))) {
-                const stray = box.querySelector(':scope > [data-mdr-batch]');   // 按理不会走到这里
-                if (stray) stray.remove();
-                return;
-            }
-            const t = s.nextSibling;
-            s.remove();
-            // 占位自己带进来的两个换行（跟后面正文自己的空白可能连成了一个文本节点）
-            if (t && t.nodeType === 3 && t.data.startsWith('\n\n')) { t.data = t.data.slice(2); if (!t.data) t.remove(); }
-        }
-        // 切口干不干净，问浏览器自己的 HTML 解析器（2026-10-31）。
-        // 一批的内容末尾放一个探针 <mark data-mdr-probe=随机值>，跟正文一起走 marked → DOMPurify → innerHTML，然后看它落在哪：
-        //   · 落在这一批的最外层、而且是最后一个元素：解析到这里时没有任何没闭合的元素（<details>、<p>、<table>…），
-        //     也没有「待重新打开」的格式标签（没闭合的 <b> 会在后面每一段里重开，探针会被它包住）——
-        //     这时下一批从头解析，跟整篇一次解析走到这里的状态一样，切得干净；
-        //   · 别的情况都不干净：被元素或格式标签包住、被挪到没闭合的表格前面（表格「寄养」规则）、
-        //     在 <select> 里被丢掉、在没闭合的代码块 / 注释 / <textarea> 里变成了文字、留在没闭合的 <svg>/<math> 里。
-        // 选 mark：它不像 div 那样会顺手关掉没闭合的 <p>（那样会把不干净判成干净），插入前又一定会触发「重开格式标签」；
-        // 也不在规范「遇到就跳出 SVG / MathML」的那张标签表里——第二版用的 span 在表里，会把没闭合的 <svg> 强行关掉、
-        // 自己落回最外层，切口在 <svg> 里面也被判成干净（第二轮审查查出）。mark 留在 SVG 里（DOMPurify 还会把它当成不认识的 SVG 元素删掉），都算不干净。
-        // 属性值每次页面加载随机生成，只认最后一个元素：文档里自己写了同名属性的元素既不会被误认，也不会被误删。
-        // 写成两行：第一行是单独一个完整开标签，markdown 才把它当成 HTML 块原样输出。
-        // 前面不另加空行：探针就放在下一块本来开始的位置，顶替下一块的第一行。加了空行的话，前面的 HTML 块、注释
-        // 会把这些空行吞进自己的输出、多出空白（随机对比测试查出）。探针在这里起不了新块时（被前面的段落、列表、表格当成续行吞进去），
-        // 它会落在元素里面、判成不干净，只是少切一刀，不会切错。
-        // 第一版是用正则数开闭标签来猜，格式标签、多余的结束标签、自动链接 <https://…> 都猜错过（两轮审查 + 随机对比测试查出），
-        // 那等于在临摹 HTML 规范；现在判据就是规范本身的实现。
-        // 第一行的 <link> 是「载体」：mark 那种 HTML 块按 CommonMark 不能打断段落，标题紧跟在段落后面（中间没空行）时
-        // 探针会被吞成段落续行，整篇没空行的文档每一批都判不干净、反复并批（量到 600 多 ms 的长任务）。
-        // <link> 能打断段落，而在浏览器里它不会顺手关掉没闭合的 <p>、也不触发格式标签重开，不影响 mark 的判断；
-        // DOMPurify 默认会去掉它；万一没去掉，它只会紧挨在探针前面，那里删。
-        const PROBE_ID = 'p' + Math.random().toString(36).slice(2, 12);
-        const BATCH_PROBE = `<link data-mdr-probe-carrier="${PROBE_ID}">\n<mark data-mdr-probe="${PROBE_ID}">\n</mark>\n`;
-        function takeBatchProbe(box) {
-            const p = box.lastElementChild;
-            const clean = !!p && p.tagName === 'MARK' && p.getAttribute('data-mdr-probe') === PROBE_ID;
-            if (clean) {
-                const carrier = p.previousElementSibling;
-                if (carrier && carrier.getAttribute('data-mdr-probe-carrier') === PROBE_ID) carrier.remove();
-                // 探针三行在输出里留下的换行：mark 前面那个（载体那一行的）、mark 后面那个
-                const before = p.previousSibling, after = p.nextSibling;
-                p.remove();
-                if (before && before.nodeType === 3 && before.data.endsWith('\n')) { before.data = before.data.slice(0, -1); if (!before.data) before.remove(); }
-                if (after && after.nodeType === 3 && after.data.startsWith('\n')) { after.data = after.data.slice(1); if (!after.data) after.remove(); }
-            }
-            return clean;
-        }
-        // restore = { pane, top }：渲染完要回到的滚动位置（从编辑页回到阅读页）。不等全部渲染完：
-        // 每次让出之后看一眼，内容一长到够得着就跳过去，之后的内容都挂在下面、不会再把它挤走。
-        // 渲染期间人自己滑过（userScrolledReadSince）就不替他跳了。只在让出之后看：那时浏览器刚排完版，读 scrollHeight 不用现排。
-        // skipMermaid：渲染到页面外的容器里时先不画图（Mermaid 要量尺寸，得挂上页面再画），由调用方换上之后再画
-        async function renderChunked({ pieces, defs }, target, stale, restore, skipMermaid) {
-            let restorePending = !!restore;
-            const startedAt = performance.now();
-            const tryRestore = (final) => {
-                if (!restorePending) return;
-                const pane = restore.pane;
-                if (userScrolledReadSince(startedAt)) { restorePending = false; return; }   // 人自己滑过了，不替他跳
-                if (final || pane.scrollHeight - pane.clientHeight >= restore.top) { setReadScrollTop(pane, restore.top); restorePending = false; }
-            };
-            const usedSlugs = new Set();
-            let hasMermaid = false, sliceStart = performance.now();
-            // 速度（毫秒/字）开头不知道：第一批只拼 4K 字左右，之后每批按刚量到的速度算；
-            // 用指数滑动平均，一批特别快或特别慢（比如刚好碰上垃圾回收）不至于让下一批大小乱跳
-            let msPerChar = BATCH_MS / 4096;
-            target.textContent = '';
-            // 清空后明确回到 0（经 setReadScrollTop，不算人滚）：不置 0 的话，第一批挂上去时浏览器会把旧位置夹到新内容的最大可滚距离，不一定是 0
-            if (restore) setReadScrollTop(restore.pane, 0);
-            // 还没取走的片一共多少字：开头算一次，取一片减一片（不在每次并批时从头加一遍）
-            let restLen = 0, batches = 0, retries = 0, maxBatch = { ms: 0 }, yieldTotal = 0;
-            // 解析和挂上页面分开：解析好的内容先攒在页面外（不触发排版），攒够已挂内容的一半才挂一次。
-            // 原来每批都挂，每挂一次浏览器就要重排已有内容；设备慢 N 倍时批数多 N 倍、每次重排也久 N 倍，总时长按 N² 涨
-            // （2026-11-01 限速实测：慢 8 倍时用时是原来的 34 倍）。按比例挂，再用 MAX_FLUSH_CHARS 封顶：挂载次数跟设备快慢无关，只跟文档长度有关。
-            // 封顶之后次数随长度线性增长，文档特别大时重排总量仍会变大，不是严格线性；只在 2.5 MB 的真实文档上量过。
-            // 人滑近已挂内容的末尾时立刻挂（nearEnd），不让人等；这条同时保证第一屏排满。
-            const pane = restore ? restore.pane : (vRead.contains(target) ? vRead : null);
-            let pending = document.createDocumentFragment(), pendingChars = 0, mountedChars = 0, flushes = 0, lastFlushAt = 0;
-            const flush = () => {
-                if (!pendingChars || stale()) return;
-                target.appendChild(pending);
-                if (!flushes) renderChunked.firstAt = performance.now();
-                flushes++; mountedChars += pendingChars; pendingChars = 0; lastFlushAt = performance.now();
-                pending = document.createDocumentFragment();
-            };
-            renderChunked.flushNow = flush;   // 点页内锚点时用：目标可能已经解析好、还没挂上页面
-            const nearEnd = () => !!pane && pane.scrollHeight - pane.scrollTop - pane.clientHeight < pane.clientHeight * 3;
-            const painted = () => lastFrameAt >= lastFlushAt;
-            // 让出一次，返回用了多久；渲染作废了返回 -1。上一次挂的画完了才读 scrollHeight，不会当场强制排版。
-            // 页面在后台时帧不来，解析照跑的话内容全攒着，切回来一次挂上去就是一个很长的卡顿，所以先停着（渲染到页面外的容器不用停）
-            const breathe = async () => {
-                const y0 = performance.now();
-                await yieldToBrowser();
-                while (!stale() && pane && document.hidden) await new Promise((r) => setTimeout(r, 250));
-                if (stale()) { renderChunked.flushNow = null; return -1; }
-                if (painted() && nearEnd()) flush();
-                tryRestore(false);
-                const used = performance.now() - y0;
-                yieldTotal += used;
-                sliceStart = performance.now();
-                return used;
-            };
-            for (const p of pieces) restLen += p.length;
-            for (let i = 0; i < pieces.length;) {
-                const first = i === 0;
-                // 每批有一笔跟字数无关的固定开销（DOMPurify 每次调用都要过一遍初始化），只按时间定批大小的话，设备越慢批越碎、
-                // 这笔开销越大：限速 8 倍时 1809 批，DOMPurify 从 0.36 秒涨到 22.7 秒（2026-11-01 实测）。所以除第一批外不小于 MIN_BATCH_CHARS
-                // 公式多的内容慢几十倍，下限再按 MAX_BATCH_MS 封顶，不让它把一批撑成长任务
-                const want = Math.max(1, BATCH_MS / msPerChar, first ? 0 : Math.min(MIN_BATCH_CHARS, MAX_BATCH_MS / msPerChar));
-                let text = pieces[i++];
-                while (i < pieces.length && text.length + pieces[i].length <= want) text += pieces[i++];
-                restLen -= text.length;
-                const t0 = performance.now();
-                let head, box, parsed = 0, yielded = 0;
-                for (;;) {
-                    head = defsHeadFor(text, defs);
-                    box = document.createElement('div');
-                    // 除了第一批，前面都先垫一个占位 div（BATCH_SENTINEL）：DOMPurify 用浏览器的 HTML 解析器解析整段 HTML，
-                    // 一段的开头处在「文档开头」状态——开头的 HTML 注释会被放到 <html> 外面、后面紧跟的换行被丢掉，
-                    // <meta>、<link> 会被挪进 <head> 直接没了；同样的东西在整篇中间就是普通的正文内容。
-                    // 垫上占位以后解析器一上来就在正文中间，跟整篇一次解析时一样（2026-10-30 对比测试查出的）。
-                    // 一批开头的空行（空行块，本来什么都不输出）要去掉：不然垫在前面的占位 HTML 块会把它们吞进自己的输出、多出空白
-                    const last = i >= pieces.length;
-                    const md = (first ? head + text : BATCH_SENTINEL + head + text.replace(/^(?:[ \t]*\n)+/, '')) + (last ? '' : BATCH_PROBE);
-                    box.innerHTML = marked.parse(md);
-                    parsed += md.length;
-                    if (!first) dropBatchSentinel(box);
-                    if (last || takeBatchProbe(box)) break;
-                    // 切口在没闭合的元素里：至少再并进跟现在一样多的内容重来（翻倍，最坏总共多解析一倍左右）。
-                    // 并进来以后会超过剩下的一半，就直接把剩下的全拿上，省得最后再白做一遍。
-                    // 重来之前时间片用完了就先让出主线程（第二轮审查查出：原来翻倍重试全在一个任务里，中间不让出）。
-                    // 已知局限：文档开头附近有一个一直没闭合的 <font>、<b>、<details>，从那里往后就只能一次做完，跟改之前一样卡。
-                    retries++;
-                    // 这一批已经有剩下的一半那么大：直接全拿上；否则翻倍
-                    const before = text.length;
-                    if (before >= restLen / 2) while (i < pieces.length) text += pieces[i++];
-                    else while (i < pieces.length && text.length < before * 2) text += pieces[i++];
-                    restLen -= text.length - before;
-                    // 跟正常路径一样，时间片用完了才让出（每让出一次浏览器就要重排一遍已经挂上去的内容，第三轮审查查出这里多让了）；
-                    // 让出那段时间是浏览器在排版，不算这一批的解析，从测速里扣掉
-                    if (performance.now() - sliceStart >= SLICE_MS) {
-                        const used = await breathe();
-                        if (used < 0) return false;
-                        yielded += used;
-                    }
-                }
-                decorateRendered(box, usedSlugs);
-                if (convertMermaid(box)) hasMermaid = true;
-                while (box.firstChild) pending.appendChild(box.firstChild);
-                pendingChars += text.length;
-                // 上一次挂的还没画出来就不挂下一次：让出很快时几次挂载会叠进同一帧，变成一次大排版，单次上限等于没用（2026-11-02 时间线实测）
-                if (pendingChars >= Math.min(mountedChars / 2, MAX_FLUSH_CHARS) && painted()) flush();
-                batches++;
-                const batchMs = performance.now() - t0 - yielded;
-                if (batchMs > maxBatch.ms) maxBatch = { ms: Math.round(batchMs), chars: parsed, text: text.length };
-                // 补上的定义、并批重来那几遍都是真花掉的，按实际解析的字数算，测出来的速度才是真的
-                msPerChar = 0.7 * msPerChar + 0.3 * ((performance.now() - t0 - yielded) / parsed);
-                if (i < pieces.length && performance.now() - sliceStart >= SLICE_MS && (await breathe()) < 0) return false;
-            }
-            flush();
-            renderChunked.flushNow = null;   // 用完放掉，不然一直拽着整篇的切片
-            renderChunked.lastStats = { batches, flushes, retries, maxBatch, yieldMs: Math.round(yieldTotal), totalMs: Math.round(performance.now() - startedAt) };   // 给测试看：挂上去几批、重来了几次、最慢的一批
-            if (hasMermaid && !skipMermaid && !stale()) await runMermaid(Array.from(target.querySelectorAll('.mermaid[data-source]')), stale);
-            if (!stale()) tryRestore(true);
-            return !stale();
-        }
-
-        // 一张一张画，某一张写错了只在它的位置显示提示，不影响别的图和后面的目录。
-        // 原来整批 await mermaid.run 出错没接住：异常冒出去，阅读页的目录停在上一篇（P2-1）。
-        async function runMermaid(nodes, isStale) {
-            mermaid.initialize({ startOnLoad: false, theme: document.body.getAttribute('data-theme') === 'dark' ? 'dark' : 'default' });
-            for (const node of nodes) {
-                if (isStale && isStale()) return;
-                try { await mermaid.run({ nodes: [node] }); }
-                catch (err) { showMermaidError(node, err); }
-            }
-        }
-        function showMermaidError(node, err) {
-            node.removeAttribute('data-processed');
-            node.textContent = '';
-            const box = document.createElement('div'); box.className = 'mermaid-error';
-            const msg = String((err && (err.message || err.str)) || err || '').split('\n').filter(Boolean)[0] || '';
-            box.textContent = '图表语法有误' + (msg ? '：' + msg.slice(0, 160) : '');
-            const pre = document.createElement('pre'); pre.textContent = node.dataset.source || '';
-            box.appendChild(pre);
-            node.appendChild(box);
-            // Mermaid 出错时会在 body 末尾留下一个画着「Syntax error」的临时元素，清掉
-            document.querySelectorAll('body > [id^="dmermaid"], body > [id^="mermaid-"]').forEach(el => el.remove());
-        }
 
         // 一个行号标记管辖的元素：从它后面一个开始，到下一个标记为止
         function blockElements(mark) {
@@ -3124,7 +2317,10 @@
             let tokens;
             try {
                 tocMarked = tocMarked || new marked.Marked({ gfm: true, breaks: true }, { extensions: [mathBlockExtension, mathExtension] });
-                tokens = tocMarked.lexer(body);
+                if(!/^ {0,3}(?:#{1,4}(?:[ \t]|$)|(?:=+|-+)[ \t]*$)/m.test(body))return [];
+                const lexer=new marked.Lexer(tocMarked.defaults);
+                tokens=lexer.blockTokens(body);
+                for(const t of tokens)if(t.type==='heading')t.tokens=lexer.inlineTokens(t.text);
             } catch (_) { return []; }
             const out = [];
             const walk = makeLineWalker(body);
@@ -3454,7 +2650,7 @@
             if (!(await confirmLeaveEdit())) return;
             const title = await promptAsk('新建文档', '未命名文档', '创建', '文档名称');
             if (!title) return;
-            const file = createFile(title, `# ${title}\n\n`, '浏览器本地存储空间已满（或被禁用），新文档没有建起来。\n请删掉一些不用的文档后重试。');
+            const file={id:uid(),title,content:'# '+title+'\n\n',folderId:'root',fresh:true};
             if (!file) return;
             currentFile = { ...file }; closeDrawer(); switchState('edit');
         };
@@ -3536,9 +2732,9 @@
             ''
         ].join('\n');
         headerUI.btnHomeSample.onclick = async () => {
-            const existing = getDB().files.find(f => f.id === SAMPLE_ID);
-            if (!existing || OLD_SAMPLE_CONTENTS.includes(existing.content)) {
-                const ok = mutateDB(db => {
+            const existing=await readDoc(SAMPLE_ID);
+            if(!existing || OLD_SAMPLE_CONTENTS.includes(existing.content)){
+                const ok=await mutateDB(db=>{
                     const ex = db.files.find(f => f.id === SAMPLE_ID);
                     if (ex) { ex.title = SAMPLE_TITLE; ex.content = SAMPLE_CONTENT; ex.timestamp = Date.now(); }
                     else db.files.unshift({ id: SAMPLE_ID, title: SAMPLE_TITLE, content: SAMPLE_CONTENT, timestamp: Date.now(), isPinned: false, folderId: 'root' });
@@ -3618,8 +2814,8 @@
         function setTheme(isDark) {
             document.body.setAttribute('data-theme', isDark ? 'dark' : 'light');
             headerUI.btnTheme.innerHTML = isDark ? '<i class="fas fa-sun"></i>' : '<i class="fas fa-moon"></i>';
-            mdStyleLink.href = `https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.0/github-markdown-${isDark ? 'dark' : 'light'}.min.css`;
-            hljsStyleLink.href = `https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/${isDark ? 'github-dark' : 'github'}.min.css`;
+            mdStyleLink.href = `vendor/github-markdown-css/github-markdown-${isDark ? 'dark' : 'light'}.css`;
+            hljsStyleLink.href = `vendor/@highlightjs/cdn-assets/styles/${isDark ? 'github-dark' : 'github'}.min.css`;
             rerenderMermaid();
         }
         // 切换深色/浅色后，已经画好的 Mermaid 图要按新主题重画，不然深色背景上留着一张浅色主题的图。
@@ -3633,9 +2829,16 @@
         const themeChoice = lsGet('mdr-theme-choice');
         setTheme(themeChoice ? themeChoice === 'dark' : darkMQ.matches);
 
-        // 打开页面先读一次库：数据损坏要在一打开时就提示、先把原文另存起来（侧边栏关着时不画，不会替我们读）
-        getDB();
-        switchState('home');
     </script>
+    <script src="search.js"></script>
+    <script src="database.js"></script>
+    <script src="edit.js"></script>
+    <script src="home.js"></script>
+    <script src="files.js"></script>
+    <script src="backup.js"></script>
+    <script src="stream.js"></script>
+    <script src="render.js"></script>
+    <script src="engine.js"></script>
+    <script src="start.js"></script>
 </body>
 </html>
