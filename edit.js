@@ -48,7 +48,6 @@ function draftStatus(msg,error=false) {
     el.textContent=msg;
     el.classList.toggle('failed',error);
 }
-function draftRange(id){return IDBKeyRange.bound([id],[id,[]])}
 async function draftsFor(id){
     const list=library?await readAll('drafts',draftRange(id)):[];
     try{
@@ -60,9 +59,11 @@ async function draftsFor(id){
 async function dropDraft(d){
     if(!d)return;
     if(d.raw){if(lsGet('mdr-draft:'+d.id)===d.raw)lsRemove('mdr-draft:'+d.id);return}
-    const tx=library.transaction('drafts','readwrite'),store=tx.objectStore('drafts'),key=[d.id,d.owner];
-    store.get(key).onsuccess=e=>{if(e.target.result?.at===d.at)store.delete(key)};
-    await complete(tx);
+    await connected(db=>{
+        const tx=db.transaction('drafts','readwrite'),store=tx.objectStore('drafts'),key=[d.id,d.owner];
+        store.get(key).onsuccess=e=>{if(e.target.result?.at===d.at)store.delete(key)};
+        return complete(tx);
+    });
 }
 function clearOwnDraft(){
     clearTimeout(draftTimer);
@@ -85,7 +86,7 @@ async function saveDraftNow(){
         if(s.last)await dropDraft(s.last).catch(()=>notify('草稿清理失败'));
         return;
     }
-    const d={owner:s.owner,id:s.id,rev:s.rev,content:editorTextarea.value,title:currentFile.title,at:Date.now(),fresh:currentFile.fresh};
+    const d={owner:s.owner,id:s.id,rev:s.rev,content:editorTextarea.value,title:currentFile.title,at:Date.now(),fresh:currentFile.fresh,folderId:currentFile.folderId};
     s.last=d;
     try{
         await writeOne('drafts',[d.id,d.owner],d);
@@ -99,7 +100,7 @@ async function restoreDraftIfAny() {
     const requested=pendingDraftRestore;pendingDraftRestore=null;
     const d=requested?.id===f.id?requested:(await draftsFor(f.id))[0];
     if(editSession!==s||!d||d.content===originalContent||hasUnsavedEdit())return;
-    const stale=d.rev?d.rev!==f.rev:d.base!==f.content;
+    const stale=d.fresh?!f.fresh:d.rev?d.rev!==f.rev:d.base!==f.content;
     const v=stale||!requested?await ask({title:stale?'旧草稿与当前版本不同':'有未保存的草稿',
         message:stale?'正文已更新，旧草稿只能另存一份。当前正文将保留。':fmtTime(d.at)+' 有未保存的修改。',
         buttons:[{text:stale?'另存为新文档':'恢复草稿',value:'restore',bold:true},{text:'丢弃',value:'discard',style:'destructive'},{text:'取消',value:'cancel',style:'cancel'}]}):'restore';
@@ -112,6 +113,19 @@ async function restoreDraftIfAny() {
         return;
     }
     editorTextarea.value=d.content;s.adopted=d;draftStatus('已恢复草稿');
+}
+// 新建之后还没保存过的文档只存在于草稿里，文档库里没有它。页面被系统关掉再打开，原来首页什么都不提，
+// 只有想得起来去「草稿箱」翻的人才找得回来。这里把最近的一份找出来，首页直接给入口。
+async function orphanDrafts(){
+    const keys=await connected(db=>req(db.transaction('drafts').objectStore('drafts').getAllKeys()));
+    const rows=await Promise.all(keys.filter(k=>!byId.has(k[0])).slice(0,200).map(k=>readOne('drafts',k)));
+    return rows.filter(d=>d?.fresh&&typeof d.content==='string').sort((a,b)=>b.at-a.at);
+}
+async function resumeFreshDraft(d){
+    if(!await confirmLeaveEdit())return;
+    pendingDraftRestore=d;
+    currentFile={id:d.id,title:d.title,content:'# '+d.title+'\n\n',folderId:paths.has(d.folderId)?d.folderId:'root',fresh:true};
+    closeDrawer();await switchState('edit');
 }
 async function renderDraftBar(){
     draftBarSlot.replaceChildren();
@@ -138,7 +152,7 @@ async function commitEdit() {
             copy=v==='copy';
         }
         let next;
-        if(copy||f.fresh)next=await createFile(f.title+(copy&&!f.temporary?'（我的版本）':''),content,SAVE_FAIL_EDIT,{folderId:paths.has(f.folderId)?f.folderId:'root'});
+        if(copy||f.fresh)next=await createFile(f.title+(copy&&!f.temporary?'（我的版本）':''),content,SAVE_FAIL_EDIT,{folderId:paths.has(f.folderId)?f.folderId:'root',...(f.fresh?{id:f.id}:{})});
         else if(stored.content===content)next=stored;
         else {
             const ok=await mutateDB(db=>{
@@ -150,6 +164,9 @@ async function commitEdit() {
         }
         if(!next)return false;
         currentFile=next;originalContent=normalized(content);clearOwnDraft();
+        // 保存之后不一定离开编辑页（保存完在下一步点了取消）。接着写的字还得有草稿兜底，
+        // 所以马上开一个新的草稿会话，并认准保存后的这一篇（另存、新文档会换编号）。
+        editingId=next.id;editSession={id:next.id,owner:uid(),rev:next.rev};
         return true;
     }catch(e){showAlert('保存失败',e.message);return false}
     finally{editBusy=false;editorTextarea.readOnly=false}

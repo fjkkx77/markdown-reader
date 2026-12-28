@@ -384,7 +384,7 @@ async function renderAll(root, docs) {
             vRead.scrollTop = 20000; await sleep(200);
             const before = vRead.scrollTop;
             db.files[0].content = t.replace('第 0 章', '第 0 章（已改）');
-            await atomic(revision,['docs','body'],tx=>putDoc(tx,db.files[0]));
+            await atomic(revision, tx => { putDoc(tx, db.files[0]); return { write: true }; });
             __lt.length = 0;
             onExternalDBChange();
             for (let k = 0; k < 600 && !readerContent.textContent.includes('（已改）'); k++) await sleep(50);

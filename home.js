@@ -19,7 +19,7 @@ function picker(title,items){
         function append(){
             more.remove();
             for(const x of matches.slice(n,n+50)){
-                const b=button(x.text,()=>{closeActionMenu();x.action()},'action-item');b.prepend(icon(x.ic||'folder'));list.append(b);
+                const b=button(x.text,()=>{closeActionMenu();x.action()},'action-item'+(x.danger?' danger':''));b.prepend(icon(x.ic||'folder'));list.append(b);
             }
             n+=50;if(n<matches.length)list.append(more);
         }
@@ -45,6 +45,8 @@ async function tagsFor(ids) {
     if(await mutateDB(db=>db.files.forEach(f=>{if(ids.has(f.id))f.tags=[...new Set([...(ids.size>1?f.tags||[]:[]),...tags])]})))stopBatch();
 }
 let view='all',batchMode=false,chosen=new Set(),resultRows=[],focusRow=-1,serial=0,worker,requestTarget,queryTimer,paintedRows=()=>{};
+// 首页正看着哪个分类。新建、打开文件就放进这里；在别的页面时看不见分类，一律放默认文件夹
+const shownFolder=()=>currentState==='home'&&view.startsWith('folder:')&&paths.has(view.slice(7))?view.slice(7):'root';
 const queryInput=el('global-query'), results=el('results'), filters=el('filter-fields');
 function stopBatch(){chosen.clear();batchMode=false;drawHome()}
 function setView(id){
@@ -57,19 +59,32 @@ function folderCounts(){
     for(const f of getDB().files)for(let id=f.folderId;id;id=parents.get(id))counts.set(id,1+(counts.get(id)||0));
     return counts;
 }
+// 新建、改名、移动都走同一条规矩：同一层里不能重名。原来只有首页的「新建分类」查，侧边栏新建、改名、移动都能造出重名。
+function assertFreeName(db,name,parent,self){
+    if(db.folders.some(f=>f.id!==self&&f.id!=='root'&&(f.parent||null)===(parent||null)&&f.name===name))throw Error('同一层已有名为「'+name+'」的分类');
+}
 async function newCategory(parent=null){
     const name=await promptAsk(parent?'新建子分类':'新建分类','','创建','分类名称');
     if(name)await mutateDB(db=>{
-        if(db.folders.some(f=>(f.parent||null)===parent&&f.name===name))throw Error('已有同名分类');
+        assertFreeName(db,name,parent);
         db.folders.push({id:uid(),parent,name,isOpen:true});
     });
 }
+const renameFolder=(id,name)=>mutateDB(db=>{
+    const f=db.folders.find(x=>x.id===id);if(!f)return false;
+    if(id!=='root')assertFreeName(db,name,f.parent,id);
+    f.name=name;
+});
+const isUnder=(id,ancestor)=>{for(let cur=id;cur;cur=parentsById.get(cur))if(cur===ancestor)return true;return false};
 function folderMenu(f){
-    const update=fn=>mutateDB(db=>fn(db.folders.find(x=>x.id===f.id),db));
+    const update=fn=>mutateDB(db=>{const x=db.folders.find(x=>x.id===f.id);return x?fn(x,db):false});
+    const moveTo=parent=>update((x,db)=>{assertFreeName(db,x.name,parent,x.id);x.parent=parent});
     const list=[labelRow(paths.get(f.id)),item('新建子分类',()=>newCategory(f.id),'folder-plus'),
-        item('重命名',async()=>{const name=await promptAsk('重命名文件夹',f.name,'完成');if(name)update(x=>{x.name=name})},'pen'),
+        item('重命名',async()=>{const name=await promptAsk('重命名文件夹',f.name,'完成');if(name)renameFolder(f.id,name)},'pen'),
         item(f.isPinned?'取消置顶':'置顶分类',()=>update(x=>{x.isPinned=!x.isPinned}),'thumbtack'),
-        item('移动分类',()=>picker('移到…',[{text:'顶层',action:()=>update(x=>x.parent=null)},...getDB().folders.filter(x=>x.id!=='root'&&x.id!==f.id).map(x=>({text:paths.get(x.id),action:()=>update(n=>n.parent=x.id)}))]),'folder-tree'),
+        item('移动分类',()=>picker('移到…',[{text:'顶层',action:()=>moveTo(null)},
+            // 自己和自己的下级不能当目的地（会首尾相接），原来照样列出来，点了才报错
+            ...getDB().folders.filter(x=>x.id!=='root'&&!isUnder(x.id,f.id)).map(x=>({text:paths.get(x.id),action:()=>moveTo(x.id)}))]),'folder-tree'),
         item('删除分类',async()=>{
             if(!await confirmAsk('删除分类「'+f.name+'」？','文档移至默认文件夹，子分类保留。','删除',true))return;
             await update((x,db)=>{
@@ -133,8 +148,7 @@ function filterTest(){
     if(fav&&!f.favorite || days&&f.modified<cutoff)return false;
     if(size&&(f.bytes<102400?'s':f.bytes<1048576?'m':'l')!==size)return false;
     if(view==='recent'&&!usage.has(f.id)||view==='fav'&&!f.favorite||view==='pin'&&!f.isPinned||view==='root'&&f.folderId!=='root')return false;
-    const under=id=>{for(let cur=f.folderId;cur;cur=parentsById.get(cur))if(cur===id)return true;return false};
-    return (!category||under(category))&&(!view.startsWith('folder:')||under(view.slice(7)));
+    return (!category||isUnder(f.folderId,category))&&(!view.startsWith('folder:')||isUnder(f.folderId,view.slice(7)));
     };
 }
 function drawHome(){
@@ -283,7 +297,7 @@ el('lib-more').onclick=()=>showActionMenu([
     item('回收站',()=>recovery('trash'),'trash-arrow-up'),
     item('备份与恢复',()=>el('menu-backup').click(),'box-archive'),
     item('重建搜索索引',async()=>{
-        const tx=library.transaction('index','readwrite');tx.objectStore('index').clear();await complete(tx);
+        await connected(db=>{const tx=db.transaction('index','readwrite');tx.objectStore('index').clear();return complete(tx)});
         worker?.terminate();worker=null;refreshLibrary();notify('已开始重建');
     },'rotate')
 ]);

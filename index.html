@@ -1473,7 +1473,7 @@
                 header.querySelector('.rename-btn').onclick = async (e) => {
                     e.stopPropagation();
                     const newName = await promptAsk('重命名文件夹', folder.name, '完成');
-                    if (newName) mutateDB(db => { const f = db.folders.find(x => x.id === fid); if (!f) return false; f.name = newName; });
+                    if (newName) renameFolder(fid, newName);
                 };
 
                 if (folder.id !== 'root') {
@@ -1697,7 +1697,7 @@
         // ================= 顶部全局事件监听 =================
         document.getElementById('btn-new-folder').onclick = async () => {
             const name = await promptAsk('新建文件夹', '', '创建', '文件夹名称');
-            if (name) mutateDB(db => { db.folders.push({ id: 'folder_' + newId(), name, isOpen: true, isPinned: false }); });
+            if (name) mutateDB(db => { assertFreeName(db, name, null); db.folders.push({ id: 'folder_' + newId(), name, isOpen: true, isPinned: false }); });
         };
 
         let tooltipTimer;
@@ -1872,7 +1872,10 @@
         let posSaveEnabled = false, posDirty = false, posEnableTimer = null, posSaveTimer = null;
         function readAllPos() { try { return JSON.parse(lsGet(POS_KEY) || '{}') || {}; } catch (_) { return {}; } }
         function getReadPos(id) { const p = readAllPos()[id]; return p && typeof p.r === 'number' ? p : null; }
-        function removeReadPos(id) { const all = readAllPos(); if (all[id]) { delete all[id]; lsSet(POS_KEY, JSON.stringify(all)); } }
+        function removeReadPos(...ids) {
+            const all = readAllPos(), hit = ids.filter(id => all[id]);
+            if (hit.length) { hit.forEach(id => delete all[id]); lsSet(POS_KEY, JSON.stringify(all)); }
+        }
         // 程序自己设滚动位置（换文档回到顶部、重新渲染）时不记，免得把上次读到的位置冲成 0
         function disablePosSave() { posSaveEnabled = false; posDirty = false; clearTimeout(posEnableTimer); clearTimeout(posSaveTimer); posSaveTimer = null; }
         function enablePosSaveSoon() { clearTimeout(posEnableTimer); posEnableTimer = setTimeout(() => { posSaveEnabled = true; }, 300); }
@@ -1939,8 +1942,9 @@
         // 首页「继续阅读」：上次在看的那篇 + 读到百分之几
         function renderHomeContinue() {
             homeContinue.innerHTML = '';
+            offerFreshDraft();
             const id = lsGet('mdr-last-doc');
-            const file = id && getDB().files.find(f => f.id === id);
+            const file = id && byId.get(id);
             if (!file) return;
             const pos = getReadPos(id);
             const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'continue-btn';
@@ -1950,6 +1954,23 @@
             const title = document.createElement('span'); title.className = 'ct'; title.textContent = file.title;
             btn.append(label, title);
             btn.onclick = () => openDoc(id, { jump: true });
+            homeContinue.prepend(btn);
+        }
+        // 上次新建、写了一半就被关掉的文档（见 edit.js 的 orphanDrafts）
+        let freshDraftSeq = 0;
+        async function offerFreshDraft() {
+            const seq = ++freshDraftSeq;
+            if (!library) return;
+            const list = await orphanDrafts().catch(() => []);
+            if (!list.length || seq !== freshDraftSeq || currentState !== 'home') return;
+            const d = list[0], btn = document.createElement('button'); btn.type = 'button'; btn.className = 'continue-btn fresh-draft';
+            const label = document.createElement('span'); label.className = 'cl';
+            label.innerHTML = '<i class="fas fa-pen"></i>';
+            label.appendChild(document.createTextNode(' 还没保存的新文档 · ' + fmtTime(d.at)));
+            const title = document.createElement('span'); title.className = 'ct';
+            title.textContent = d.title + (list.length > 1 ? `（另有 ${list.length - 1} 份在草稿箱）` : '');
+            btn.append(label, title);
+            btn.onclick = () => resumeFreshDraft(d);
             homeContinue.appendChild(btn);
         }
 
@@ -2650,9 +2671,10 @@
             if (!(await confirmLeaveEdit())) return;
             const title = await promptAsk('新建文档', '未命名文档', '创建', '文档名称');
             if (!title) return;
-            const file={id:uid(),title,content:'# '+title+'\n\n',folderId:'root',fresh:true};
-            if (!file) return;
-            currentFile = { ...file }; closeDrawer(); switchState('edit');
+            // 正看着某个分类时新建，就建在这个分类里（原来一律进默认文件夹，建完在眼前的列表里却找不到）
+            const folderId = shownFolder();
+            currentFile = { id: uid(), title, content: '# ' + title + '\n\n', folderId, fresh: true };
+            closeDrawer(); switchState('edit');
         };
 
         // 示例文档固定 id。已经有了就直接打开（原来每次都用默认内容覆盖，你改过的示例会被悄悄改回去，P3-14）；
