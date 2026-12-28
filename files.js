@@ -1,11 +1,22 @@
 const readEncoding=bytes=>bytes[0]===255&&bytes[1]===254?'utf-16le':bytes[0]===254&&bytes[1]===255?'utf-16be':'utf-8';
 let runningJob=null;
 const LARGE_BYTES=12*1024*1024;
+// 有没有长达 512 KB、中间不断开的一个「词」：那种内容排版和换行会卡死，只能分页看源码。
+// 内嵌图片（data:image/…;base64,）不算：图片数据不进排版，6 MB 的图解析只要 0.3 秒。原来文档里贴一张稍大的截图，
+// 整篇就变成只读源码、不能看也不能改。
 function hasGiantToken(text){
     if(text.length<524288)return false;
     let start=0;
     for(let i=0;i<text.length;i++){
         const code=text.charCodeAt(i);
+        if(code===58&&text.startsWith('data:image/',i-4)){
+            const comma=text.indexOf(';base64,',i);
+            if(comma>0&&comma-i<64){
+                i=comma+8;
+                for(let c;i<text.length&&((c=text.charCodeAt(i))>=65&&c<=90||c>=97&&c<=122||c>=47&&c<=57||c===43||c===61);)i++;
+                start=i--;continue;
+            }
+        }
         if(code<=32||code>126)start=i+1;
         else if(i-start>=524287)return true;
     }
@@ -26,6 +37,12 @@ async function textFrom(file){
     // Bound the cost of parsing and line breaking even below the byte threshold.
     if(hasGiantToken(text))return file;
     return text;
+}
+// 打开来看、来改时用：以前因为内嵌大图存成「只读源码」的文档，现在能正常排版了，读出来就转成文字
+async function loadDoc(id){
+    const f=await readDoc(id);
+    if(f?.content instanceof Blob&&f.content.size<=LARGE_BYTES)try{f.content=await textFrom(f.content)}catch{}
+    return f;
 }
 function tempDoc(title,content){
     currentFile={id:uid(),temporary:true,title:title+'（临时）',content};
@@ -219,7 +236,23 @@ function resolvePath(doc,ref){
 }
 async function linkResources(root){
     const doc=currentFile;if(!doc)return;
-    for(const img of root.querySelectorAll('img[data-relative]')){
+    // 先挂链接（当场做完），再逐张等图片：预览会在等的时候把这些元素搬到页面上，搬走之后就找不到了
+    const images=[...root.querySelectorAll('img[data-relative]')];
+    for(const a of root.querySelectorAll('a[href]')){
+        const ref=a.getAttribute('href');
+        if(/^(?:[a-z][\w.+-]*:|#|\/)/i.test(ref))continue;
+        const path=resolvePath(doc,ref);
+        a.onclick=async e=>{
+            e.preventDefault();
+            const dest=getDB().files.find(f=>f.bundle&&f.bundle===doc.bundle&&f.path===path);
+            if(!dest)return notify('未找到关联文档，请导入整个文件夹');
+            if(await openDoc(dest.id,{force:true})){
+                const hash=ref.split('#')[1];if(!hash)return;
+                if(!jumpToAnchor(readerContent,vRead,hash,false))notify('未找到目标章节');
+            }
+        };
+    }
+    for(const img of images){
         const path=resolvePath(doc,img.dataset.relative);
         img.loading='lazy';
         let url=attachments.get(path);
@@ -231,21 +264,5 @@ async function linkResources(root){
         }
         if(url)img.src=url;
         else {img.alt='图片未关联 · '+(img.alt||path||'路径无效');img.title='请从首页导入整个文件夹';}
-    }
-    for(const a of root.querySelectorAll('a[href]')){
-        const ref=a.getAttribute('href');
-        if(/^(?:[a-z][\w.+-]*:|#|\/)/i.test(ref))continue;
-        const path=resolvePath(doc,ref);
-        a.onclick=async e=>{
-            e.preventDefault();
-            const dest=getDB().files.find(f=>f.bundle&&f.bundle===doc.bundle&&f.path===path);
-            if(!dest)return notify('未找到关联文档，请导入整个文件夹');
-            if(await openDoc(dest.id,{force:true})){
-                const hash=ref.split('#')[1];if(!hash)return;
-                let anchor;
-                try{anchor=readerContent.querySelector('#'+CSS.escape(decodeURIComponent(hash)))}catch{}
-                if(anchor)scrollToInPane(anchor,vRead,false);else notify('未找到目标章节');
-            }
-        };
     }
 }

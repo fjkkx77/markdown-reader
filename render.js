@@ -94,7 +94,7 @@ function releaseView(target) {
     if(mathSite)window.MathJax?.typesetClear?.([target]);
     clearSurface(target);markSrc="";
     if(target===readerContent)renderChunked.flushNow=null;
-    if(target===editorPreview){previousPreview='';markBlocksOut=[];markSrc=''}
+    if(target===editorPreview){previewState=blockLexed=null;previousPreview='';markBlocksOut=[];markSrc=''}
 }
 let previousPreview='';
 function tryParagraphPatch(body,target){
@@ -181,10 +181,24 @@ async function renderMarkdown(text,target,opts={}){
     const body=stripFrontMatter(text);
     try{
         await ensureCodeLanguagesLoaded(body);
-        if(!mathSite&&/[$]|\\[([]/.test(body)&&!window.katex)await loadModule('vendor/katex/dist/katex.min.js',()=>window.katex);
+        if(!mathSite&&/[$]|\\[([]/.test(body)&&!katexReady())await loadModule('vendor/katex/dist/katex.min.js',katexReady);
         if(stale())return false;
         const t0=performance.now();
-        const patch=preview&&tryParagraphPatch(body,target);
+        if(preview&&!mathSite){
+            const parts=splitForChunkedRender(body,true),splitCost=performance.now()-t0;
+            if(parts)try{
+                if(!await renderPreview(parts,target,stale,splitCost))return false;
+                const graphs=[...target.querySelectorAll('.mermaid[data-source]:not([data-processed])')].filter(g=>!g.querySelector('.mermaid-error'));
+                if(graphs.length&&!stale())await runMermaid(graphs,stale);
+                return !stale();
+            }catch(err){
+                // 分段这条路出了意外，退回整篇渲染，不能因此看不到预览
+                if(stale())return false;
+                console.error('分段预览失败，改为整篇渲染',err.message);
+            }
+            previewState=null;
+        }
+        const patch=mathSite&&preview&&tryParagraphPatch(body,target);
         if(patch){
             previousPreview=body;markSrc='';
             if(patch!==true){await typeset(patch,stale);if(!stale())await linkResources(patch)}
@@ -214,7 +228,7 @@ async function renderMarkdown(text,target,opts={}){
                 return !stale();
             }
         }
-        markBlocks=preview;markBlocksOut=[];
+        markBlocks=preview;markBlocksOut=[];probeLog=[];
         let html;
         try{html=marked.parse(body)}finally{markBlocks=false}
         target.innerHTML=html;

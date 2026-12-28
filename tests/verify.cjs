@@ -1045,11 +1045,13 @@ async function caseRun(name, fn) {
         await d.ev("localStorage.setItem('md-line-numbers', 'on')");
         await d.goto(BASE); await waitFor(d, "typeof switchState === 'function' && typeof themeChoice !== 'undefined'"); await d.ev(INSTRUMENT);
         await openFromDrawer(d, '代码'); await sleep(800);
-        // 比「行框」不比字形：代码第 i 行的行框顶 = pre 顶 + pre 上内边距 + i × 行高；行号第 i 个 span 本身就是一个行框。
-        // （字形框比行框矮、在行框里偏下约 2px，拿它比会误报）
+        // 行号栏是一整段文字（"1\\n2\\n…"），第 i 个行号跟第一个的距离必须正好是 i × 代码行高；第一个行号再跟第一行代码直接比。
+        // （数字和代码的字形框高度略有差别，容许 1px）
         const r = await d.ev(`(() => { const w = document.querySelector('.code-block-wrapper.with-line-numbers'); const pre = w.querySelector('pre'); const cs = getComputedStyle(pre);
             const top0 = pre.getBoundingClientRect().top + parseFloat(cs.paddingTop) + parseFloat(cs.borderTopWidth); const lh = parseFloat(cs.lineHeight);
-            return [...w.querySelectorAll('.line-numbers-rows span')].map((s, i) => +(s.getBoundingClientRect().top - (top0 + i * lh)).toFixed(2)); })()`);
+            const n = w.querySelector('.line-numbers-rows').firstChild, one = i => { const g = document.createRange(); g.setStart(n, i * 2); g.setEnd(n, i * 2 + 1); return g.getBoundingClientRect(); };
+            const code = pre.querySelector('code'), lead = one(0).top - (() => { const g = document.createRange(), t = document.createTreeWalker(code, 4).nextNode(); g.setStart(t, 0); g.setEnd(t, 1); return g.getBoundingClientRect().top; })();
+            return [0, 1, 2, 3, 4].map(i => +(one(i).top - one(0).top - i * lh + (Math.abs(lead) < 1 ? 0 : lead)).toFixed(2)); })()`);
         check('每一行的行号都跟代码行对齐（偏差 < 0.5px）', r.length === 5 && r.every(x => Math.abs(x) < 0.5), r);
     });
 

@@ -11,7 +11,7 @@ async function openDoc(id,opts={}) {
     if(!opts.skipConfirm&&!await confirmLeaveEdit())return;
     const ticket=++opening;
     let f;
-    try{f=await readDoc(id)}catch(e){showAlert('打开失败',e.message);return}
+    try{f=await loadDoc(id)}catch(e){showAlert('打开失败',e.message);return}
     if(ticket!==opening)return;
     if(!f){notify('这篇文档已经不在了');return}
     if(currentState==='read')saveReadPos();
@@ -143,7 +143,7 @@ async function commitEdit() {
     if(editBusy||currentState!=='edit')return false;
     editBusy=true;editorTextarea.readOnly=true;
     try{
-        const f=currentFile,content=editedText(),stored=await readDoc(f.id);
+        const f=currentFile,content=editedText(),stored=await loadDoc(f.id);
         let copy=!!f.temporary;
         if(!f.fresh&&!copy&&(!stored||stored.rev!==f.rev&&stored.content!==content)){
             const v=await ask({title:'这篇文档在别处被改过',message:stored?'另一页已保存更新，覆盖前会保留历史版本。':'原文档已移入回收站或替换。建议另存。',
@@ -176,7 +176,7 @@ async function cancelEdit(explicit=false){
     if(editBusy||currentState!=='edit')return;
     if(!explicit && hasUnsavedEdit() && !await confirmAsk('放弃修改？','本次编辑不会保存。','放弃',true))return;
     const f=currentFile;
-    if(!f.fresh&&!f.temporary)currentFile=await readDoc(f.id);
+    if(!f.fresh&&!f.temporary)currentFile=await loadDoc(f.id);
     await switchState(f.fresh||!currentFile?'home':'read');
 }
 async function resetEdit(){

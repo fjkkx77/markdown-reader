@@ -261,7 +261,7 @@ async function followOutside(){
     checkedRevision=revision;
     const cur=currentFile;
     if(currentState==='home'||!cur||cur.fresh||cur.temporary)return;
-    const f=await readDoc(cur.id);
+    const f=await loadDoc(cur.id);
     if(currentFile!==cur)return;
     if(!f){notify('这篇文档已在另一个页面被删除');return}
     if(currentState==='edit'){
@@ -271,7 +271,7 @@ async function followOutside(){
     if(f.rev!==cur.rev){
         if(typeof f.content!=='string'||typeof cur.content!=='string')return switchState('read');
         if(await renderMarkdown(f.content,readerContent,{inPlace:{pane:vRead}})){
-            generateTOC();updateTocActive();renderDraftBar();notify('已同步另一个页面的修改');
+            generateTOC();updateTocActive();renderDraftBar();refreshFind();notify('已同步另一个页面的修改');
         }
     }
 }

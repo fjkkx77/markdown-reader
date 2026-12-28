@@ -6,6 +6,7 @@
 //   node tests/bigdoc.cjs
 //   MDR_BASE=<提交>        拿来对比的旧版（默认 3fd2505：分块渲染之前的最后一版）
 //   MDR_BIGDOC_EXTRA=a.md;b.md   额外加几份真实文档一起比（不进仓库）
+//   MDR_BASE_DIR=<目录>    拿来对比的旧版是一个完整目录（2026-12 起页面拆成多个文件，光有 index.html 跑不起来；3fd2505 还要连外网 CDN）
 //   MDR_BIGDOC_ONLY=1      只测新版的用时，不比旧版（旧版大文档要跑很久）
 const path = require('path'), http = require('http'), fs = require('fs'), os = require('os');
 const { execSync } = require('child_process');
@@ -403,7 +404,8 @@ async function renderAll(root, docs) {
     const docs = corpus();
     const B = await renderAll(ROOT, docs);
     let A = null;
-    if (!process.env.MDR_BIGDOC_ONLY) {
+    if (process.env.MDR_BASE_DIR) A = await renderAll(path.resolve(process.env.MDR_BASE_DIR), docs);
+    else if (!process.env.MDR_BIGDOC_ONLY) {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdr-base-' + process.pid + '-'));
         fs.writeFileSync(path.join(dir, 'index.html'), execSync(`git show ${BASE_REF}:index.html`, { cwd: ROOT, maxBuffer: 64 << 20 }));
         try { A = await renderAll(dir, docs); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -414,6 +416,9 @@ async function renderAll(root, docs) {
         const b = B.out[name], a = A && A.out[name];
         const info = `新 ${b.ms}ms 最长任务 ${b.maxTask}ms 切成 ${b.pieces} 片` + (b.stats ? ` ${JSON.stringify(b.stats)}` : '') + (a ? ` | 旧 ${a.ms}ms 最长任务 ${a.maxTask}ms` : '');
         if (a) {
+            // 2026-12-28 起行号栏是一整段文字、宽表格的表头多一个 class：这两处有意的结构变化先抹平再逐字比
+            const flat = s => s.replace(/<div class="line-numbers-rows"[^>]*>[\s\S]*?<\/div>/g, m => m.replace(/<\/span><span>/g, '\n').replace(/<\/?span>/g, '')).replace(/<th class="roomy"/g, '<th');
+            a.html = flat(a.html); b.html = flat(b.html);
             let i = 0; while (i < a.html.length && a.html[i] === b.html[i]) i++;
             check(a.html === b.html, `${name} 跟旧版逐字相同（${info}）` + (a.html === b.html ? '' :
                 `\n    第 ${i} 个字起不同\n    旧：${JSON.stringify(a.html.slice(Math.max(0, i - 120), i + 120))}\n    新：${JSON.stringify(b.html.slice(Math.max(0, i - 120), i + 120))}`));
