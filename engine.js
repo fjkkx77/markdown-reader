@@ -25,7 +25,7 @@
         const SLICE_MS = 32, BATCH_MS = 10, MAX_BATCH_MS = 55;
         let MIN_BATCH_CHARS = 16 * 1024;
         const MAX_FLUSH_CHARS = 64 * 1024;   // 一次最多挂这么多。加了等帧之后 64K 比 128K 总时长和最长任务都好（2026-11-02 实测）
-        const APP_BUILD = '2026-12-22a';   // 改 index.html 上线时手动改，真机靠它认版本
+        const APP_BUILD = '2026-12-28a';   // 改 index.html 上线时手动改，真机靠它认版本
         const MIN_CHUNKED_CHARS = 32 * 1024;
         let blockLexMarked = null;
         // 「探针」：一个永远不匹配的块级扩展。marked 每认一个块之前都先问一遍块级扩展（会把剩下的原文和正在填的 token 数组传进来），

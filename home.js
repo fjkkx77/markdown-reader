@@ -8,7 +8,7 @@ function button(label,action,cls=''){
 function icon(name){const i=document.createElement('i');i.className='fas fa-'+name;return i}
 function item(text,action,ic='file',danger=false){return {text,action,icon:'fas fa-'+ic,danger}}
 const labelRow=text=>({text,isTitle:true});
-const sizeText=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?Math.ceil(n/1024)+' KB':(n||0)+' B';
+const sizeText=n=>n>=1073741824?(n/1073741824).toFixed(1)+' GB':n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?Math.ceil(n/1024)+' KB':(n||0)+' B';
 function picker(title,items){
     if(!items.length){notify('暂无可选项');return}
     showActionMenu([labelRow(title)]);

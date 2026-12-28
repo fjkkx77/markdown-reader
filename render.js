@@ -94,7 +94,8 @@ function releaseView(target) {
     if(mathSite)window.MathJax?.typesetClear?.([target]);
     clearSurface(target);markSrc="";
     if(target===readerContent)renderChunked.flushNow=null;
-    if(target===editorPreview){previewState=blockLexed=null;previousPreview='';markBlocksOut=[];markSrc=''}
+    blockLexed=null;   // 最近一次分词的结果，离开这一篇就不留
+    if(target===editorPreview){previewState=null;previousPreview='';markBlocksOut=[];markSrc=''}
 }
 let previousPreview='';
 function tryParagraphPatch(body,target){
