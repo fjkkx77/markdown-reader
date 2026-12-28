@@ -68,7 +68,7 @@ require('./browser.cjs')(async(p,ctx,url)=>{
     await tempDoc('名','# KaTeX\n\n# Mermaid\n\n# Match count\n\n# Find text\n\n$a+b$\n\n```mermaid\ngraph LR\nA-->B\n```\n\nabc\n');
     for(let i=0;i<100&&!readerContent.querySelector('.mermaid svg');i++)await new Promise(r=>setTimeout(r,80));
     await findInside('abc');
-    return !!readerContent.querySelector('.katex')&&!!readerContent.querySelector('.mermaid svg')&&[...readerContent.querySelectorAll('h1')].map(h=>h.textContent).join()==='KaTeX,Mermaid,Match count,Find text'}))
+    return !!readerContent.querySelector('.katex,mjx-container')&&!!readerContent.querySelector('.mermaid svg')&&[...readerContent.querySelectorAll('h1')].map(h=>h.textContent).join()==='KaTeX,Mermaid,Match count,Find text'}))
   await check('刁钻输入不再把页面拖死（每种 < 1.5 秒）',async()=>{
     const r=await p.evaluate(async()=>{const o={};for(const [k,s] of [['*a','*a '.repeat(5000)],['**a','**a '.repeat(5000)],['![a](','![a]('.repeat(4000)],['\\(','\\( '.repeat(15000)]]){const t=performance.now();marked.parse(s);o[k]=Math.round(performance.now()-t);await new Promise(r=>setTimeout(r))}
       const used=new Set(),t=performance.now();for(let i=0;i<8000;i++)slugify('小结',used);o['8000 个同名标题']=Math.round(performance.now()-t);return o})
@@ -94,6 +94,30 @@ require('./browser.cjs')(async(p,ctx,url)=>{
   await check('不认识的语言名不反复请求注定 404 的文件',()=>p.evaluate(async()=>{
     performance.clearResourceTimings();for(let i=0;i<4;i++)await renderMarkdown('```nosuchlang\nx\n```\n'+i,readerContent);
     return performance.getEntriesByType('resource').filter(x=>x.name.includes('nosuchlang')).length===0}))
+
+  // ---------- 只有数学站有的（MathJax） ----------
+  if(await p.evaluate(()=>mathSite)){
+    await check('带 \\label 的公式反复打开、进编辑预览，不报「重复定义」',()=>p.evaluate(async()=>{
+      const s='# 标签\n\n$$\\label{eq:a}\\tag{1} E=mc^2$$\n\n见 $\\eqref{eq:a}$\n';let bad=0;
+      for(let i=0;i<3;i++){await tempDoc('标签',s+i);bad+=readerContent.querySelectorAll('mjx-merror').length;if(!readerContent.textContent.includes('(1)'))bad++}
+      await switchState('edit');setEditTab('split',false);previewDirty=true;await flushPreview();
+      editorTextarea.value=s+'改';previewDirty=true;await flushPreview();
+      return bad+editorPreview.querySelectorAll('mjx-merror').length===0&&!!editorPreview.querySelector('mjx-container')}))
+    await check('同一个公式，长文档里跟短文档里一样大',()=>p.evaluate(async()=>{
+      const w=()=>readerContent.querySelector('mjx-container').getBoundingClientRect().width;
+      await tempDoc('短','公式 $E = mc^2$ 尾');const a=w();
+      await tempDoc('长','公式 $E = mc^2$ 尾\n\n'+Array.from({length:500},(_,i)=>'第 '+i+' 段，公式 $E = mc^2$ 和文字，补足长度让它分批排版，再长一点。\n\n').join(''));const b=w();
+      return {ok:Math.abs(a-b)<1,a,b}}))
+    await check('改一个公式，别的公式原样留着不重排；改宏定义，用到它的公式跟着变',()=>p.evaluate(async()=>{
+      const s=Array.from({length:120},(_,i)=>'第 '+i+' 段 $x_{'+i+'}$ 文字文字文字文字\n').join('\n');
+      const show=async t=>{editorTextarea.value=t;previewDirty=true;await flushPreview()};
+      await tempDoc('改',s);await switchState('edit');setEditTab('split',false);await show(s);
+      const all=[...editorPreview.querySelectorAll('mjx-container')];await show(s.replace('x_{60}','y_{60}'));
+      const now=[...editorPreview.querySelectorAll('mjx-container')],same=now.filter((e,i)=>e===all[i]).length;
+      const m='$\\def\\vv{Q}$\n\n'+s+'\n尾 $\\vv$\n',last=()=>editorPreview.lastElementChild.textContent;
+      await show(m);const q=last();await show(m.replace('{Q}','{R}'));const r=last();
+      return {ok:all.length===120&&same===119&&q!==r,same,q,r}}))
+  }
 
   // ---------- 界面 ----------
   await check('文内查找：div 和折叠标题里的字查得到，命中在折叠块里会展开',()=>p.evaluate(async()=>{

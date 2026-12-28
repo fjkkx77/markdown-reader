@@ -1371,7 +1371,7 @@
             if(prevState==='edit'){releaseView(editorPreview);editorTextarea.value='';originalContent=''}
             if(prevState!=='home')releaseFiles();
             if (prevState === 'read') { saveReadPos(); lastReadScroll = vRead.scrollTop; }
-            if(prevState==='read'){releaseView(readerContent);draftBarSlot.replaceChildren();tocContent.replaceChildren();tocLinks=[];hasToc=false;}
+            if(prevState==='read'){releaseView(readerContent,newState==='edit');draftBarSlot.replaceChildren();tocContent.replaceChildren();tocLinks=[];hasToc=false;}
             // 离开阅读页：还在跑的分块渲染作废，别在藏起来的阅读区里接着跑、跟编辑页抢主线程（审查查出）。
             // 回到阅读页时总会重新渲染一遍，不靠这次的结果
             if (prevState === 'read' && newState !== 'read') renderSeqs.set(readerContent, (renderSeqs.get(readerContent) || 0) + 1);

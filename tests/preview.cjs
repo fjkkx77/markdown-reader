@@ -14,12 +14,15 @@ require('./browser.cjs')(async p=>{
    const bits=['字','a','\n','\n\n','`','```\n','**','$','$$\n','# ','- ','> ','|','<b>','</b>','<div>','</div>','    ','[ref1]','\\','1. ','---\n','<!--','-->']
    const doc=(n,pool)=>{let s='';for(let i=0;i<n;i++)s+=one(pool)()+one(['\n\n','\n\n','\n','\n\n\n'])+(r(4)?'':'长文字，'.repeat(r(900)));return s}
    const strip=el=>{const c=el.cloneNode(true);for(const m of c.querySelectorAll('[data-block]'))m.removeAttribute('data-block');
-    const w=document.createTreeWalker(c,NodeFilter.SHOW_COMMENT),all=[];while(w.nextNode())all.push(w.currentNode);all.forEach(n=>n.remove());return c.innerHTML}
+    const w=document.createTreeWalker(c,NodeFilter.SHOW_COMMENT),all=[];while(w.nextNode())all.push(w.currentNode);all.forEach(n=>n.remove());
+    if(mathSite)for(const m of c.querySelectorAll('.math-inline,.math-display'))m.textContent='';   // 公式排成什么样由 MathJax 管，这里只比外面
+    return c.innerHTML}
    const full=s=>{const d=document.createElement('div');markBlocks=true;markBlocksOut=[];probeLog=[];let h;try{h=marked.parse(s)}finally{markBlocks=false}
     d.innerHTML=h;tagBlockDetails(d,markBlocksOut,markSrc);markBlocksOut=[];markSrc='';decorateRendered(d,new Set());convertMermaid(d);linkResources(d);return strip(d)}
-   await loadModule('vendor/katex/dist/katex.min.js',katexReady)
+   if(!mathSite)await loadModule('vendor/katex/dist/katex.min.js',katexReady)
    await tempDoc('随机','x');await switchState('edit')
-   const oldRun=runMermaid;let checks=0,segmented=0,reused=0,bad=[]
+   const shapes=new Map();   // 公式原文 → 排出来的样子：搬过来用的公式不能张冠李戴
+   let checks=0,segmented=0,reused=0,bad=[]
    for(let i=0;i<rounds&&bad.length<3;i++){
     const pool=i%2?open:blocks,typed=i%2?bits:bits.filter(b=>!b.startsWith('<'));
     let s=doc(1+r(i%5?25:120),pool);previewState=null
@@ -30,6 +33,10 @@ require('./browser.cjs')(async p=>{
      else await renderMarkdown(s,editorPreview)
      checks++
      if(previewState){segmented++;if(before?.some(q=>q&&previewState.segs.includes(q)))reused++}
+     const raw=mathSite?[...editorPreview.querySelectorAll('.math-inline,.math-display')].filter(e=>!e.querySelector('mjx-container')).length:0
+     const wrong=mathSite&&[...editorPreview.querySelectorAll('.math-inline,.math-display')].find(e=>{const key=e.className+e.dataset.equation,now=e.textContent,was=shapes.get(key);if(was===undefined)shapes.set(key,now);return was!==undefined&&was!==now})
+     if(wrong){bad.push({i,k,wrong:wrong.dataset.equation,got:wrong.textContent,was:shapes.get(wrong.className+wrong.dataset.equation)});break}
+     if(raw){bad.push({i,k,raw:raw+' 个公式没排出来',src:s.length<600?s:s.length});break}
      const body=stripFrontMatter(s),a=strip(editorPreview),b=full(body)
      if(a!==b){let j=0;while(a[j]===b[j])j++;bad.push({i,k,at:j,part:a.slice(Math.max(0,j-120),j+160),want:b.slice(Math.max(0,j-120),j+160),src:s.length<600?s:s.length});break}
     }

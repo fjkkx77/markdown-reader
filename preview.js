@@ -6,7 +6,8 @@
 //   · 能不能在某处切开，仍由浏览器自己的解析器核对（BATCH_PROBE），不干净就跟后面的段合并重排，直到干净；
 //   · 每段照样走完整的 marked.parse，DOMPurify 照常净化；
 //   · 结果跟整篇一次渲染逐字相同——tests/preview.cjs 用随机文档加随机修改逐次核对。
-// 有脚注（编号全文统一）、切不开的短文，仍走原来的整篇渲染。
+//   · 数学站的公式在页面外排好再换上去，不会先露出源码再跳成公式。
+// 有脚注（编号全文统一）、切不开的短文，以及公式里有宏定义或编号引用的（见 MATH_SHARED），仍走原来的整篇渲染。
 let previewState=null;
 const PREVIEW_BATCH_CHARS=8192;
 const sameDefs=(a,b)=>a.size===b.size&&[...a].every(([k,v])=>b.get(k)===v);
@@ -56,12 +57,20 @@ async function renderPreview({pieces,defs,glue},target,stale,splitCost=0){
     const kept=segs.slice(0,left);
     let doomed=segs.slice(left,right).filter(Boolean),after=segs.slice(right),fresh=[];
     const gone=[];
+    // 换掉的段里排好的公式，留给新段用（见 render.js 的 poolMath）
+    const pool=new Map();let moved=[];
+    const poolSegment=seg=>{
+        if(mathSite)for(let n=seg.start.nextSibling;n&&!n.previewSegment;n=n.nextSibling)if(n.nodeType===1)poolMath(pool,n);
+    };
+    doomed.forEach(poolSegment);
     const update=left+after.length>0;
     let line=newlinesIn(src.slice(0,pos)),slice=performance.now(),worked=splitCost,slowest=0;
     // 排好的段先攒在页面外，攒够已挂内容的一半再挂：每挂一次浏览器就要重排一遍已有内容（同 renderChunked）
     let waiting=document.createDocumentFragment(),held=0,mounted=0,ready=[];
     let msPerChar=state.msPerChar||BATCH_MS/4096;
     const mount=()=>{
+        for(const [el,old] of moved)el.replaceChildren(...old.childNodes);
+        moved=[];
         for(const s of doomed){gone.push(s);dropSegment(s)}
         doomed=[];state.heads=false;
         target.insertBefore(waiting,after[0]?.start||null);
@@ -70,7 +79,7 @@ async function renderPreview({pieces,defs,glue},target,stale,splitCost=0){
     };
     if(pos>=end)mount();
     while(pos<end){
-        const t0=performance.now(),first=pos===0,i=cuts.get(pos);
+        const t0=performance.now(),first=pos===0,i=cuts.get(pos);let loading=0;
         const want=Math.max(1,BATCH_MS/msPerChar,Math.min(PREVIEW_BATCH_CHARS,MAX_BATCH_MS/msPerChar));
         // 图表自成一段：改旁边的字时图留在页面上，不重画、不闪
         const chart=k=>/^[ \t]*(?:`{3,}|~{3,})[ \t]*mermaid\b/i.test(pieces[k]);
@@ -105,7 +114,7 @@ async function renderPreview({pieces,defs,glue},target,stale,splitCost=0){
             }
             while(k<pieces.length&&pos+text.length<goal)text+=pieces[k++];
             while(pos+text.length>end&&after.length&&after[0]){
-                const s=after.shift();end+=s.text.length;doomed.push(s);
+                const s=after.shift();end+=s.text.length;doomed.push(s);poolSegment(s);
             }
             if(performance.now()-slice>=SLICE_MS){
                 worked+=performance.now()-slice;await yieldToBrowser();if(stale())return false;slice=performance.now();
@@ -113,6 +122,16 @@ async function renderPreview({pieces,defs,glue},target,stale,splitCost=0){
         }
         // 半路吃掉了留着的段、但只用到它的一部分：剩下的部分接着排（pos<end 的循环会处理）
         decorateRendered(box,new Set());convertMermaid(box);linkResources(box);
+        let todo=0;
+        if(mathSite)for(const el of box.querySelectorAll(MATH_HOST)){
+            const key=mathKey(el),old=pool.get(key)?.pop()||mathSpare?.get(key)?.pop();
+            if(old){el.textContent='';moved.push([el,old])}else todo++;
+        }
+        if(todo){
+            // 第一次用要先下载公式模块，那段时间不算进这一段的用时
+            const w=performance.now();if(!mathLoaded())await loadMath();loading+=performance.now()-w;
+            await typeset(box,stale);if(stale())return false;
+        }
         const seg={text,line,first,last:pos+text.length===total,glued:glue.has(i),open:glue.has(k),start:document.createComment(''),
             heads:[...box.querySelectorAll('h1,h2,h3,h4,h5,h6')]};
         seg.start.previewSegment=true;
@@ -120,9 +139,9 @@ async function renderPreview({pieces,defs,glue},target,stale,splitCost=0){
         if(seg.open)box.lastElementChild?.classList.add('para-open');
         waiting.append(seg.start,...box.childNodes);
         line+=newlinesIn(text);pos+=text.length;held+=text.length;ready.push(seg);
-        slowest=Math.max(slowest,performance.now()-t0);
+        slowest=Math.max(slowest,performance.now()-t0-loading);
         if(pos>=end||held>=Math.min(mounted/2,MAX_FLUSH_CHARS))mount();
-        msPerChar=state.msPerChar=.7*msPerChar+.3*(performance.now()-t0)/text.length;
+        msPerChar=state.msPerChar=.7*msPerChar+.3*(performance.now()-t0-loading)/text.length;
         if(pos<end&&performance.now()-slice>=SLICE_MS){
             worked+=performance.now()-slice;await yieldToBrowser();if(stale())return false;slice=performance.now();
         }
@@ -135,6 +154,7 @@ async function renderPreview({pieces,defs,glue},target,stale,splitCost=0){
         for(const s of state.segs)for(const h of s.heads){const id=slugify(h.textContent,used);if(h.id!==id)h.id=id}
     }else now.forEach((h,i)=>{h.id=was[i].id});
     state.heads=true;
+    mathSpare=null;forgetMath();
     // 决定下次停顿多久再更新。整篇第一次排版花的时间不算数：之后改一个字只重排一小段
     lastRenderCost=update?worked+performance.now()-slice:splitCost+slowest;
     return !stale();
