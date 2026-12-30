@@ -1,7 +1,7 @@
 # markdown-reader 现状与交接
 
 > 给下一次接手的人（包括换了会话的 Claude）。改这个仓库之前先读这份；改完如果改变了下面写的任何一条，回来更新。
-> 最后更新 2026-12-28。原有决策和历史测量保留在下方，当前入口见本节。
+> 最后更新 2026-12-30。原有决策和历史测量保留在下方，当前入口见本节。
 
 ## 当前状态
 
@@ -30,6 +30,7 @@
 - node tests/cross.cjs 检查异常备份、替换快照、窗口冲突、附件及 128 MiB 文件。两站相邻时从父目录运行 node markdown-reader/tests/cross.cjs . markdown-reader Mathematical-formulas 检查跨站写入。
 - node tests/edge.cjs 检查加载失败重试、暂停续传、搜索跨页和离开清理。node tests/cycle.cjs 核对四十次开关后的元素、监听、预览和取消。node tests/offline.cjs 检查断网重开。
 - node tests/screen.cjs 核对 320、390、430、768、1280 以及结果跳转。node tests/compare.cjs 使用 tests/spec.json 执行固定 464 个 CommonMark 结构对照和长文、表格、公式测试。排除原始 HTML、图片等与扩展或净化冲突的样本。结构差异包含换行和扩展，不等于缺陷数。
+- node tests/anchor.cjs 核对块级规则补丁：跟原版 marked 逐条、逐篇比结果，并查切块用时是不是线性增长。平方级只在 WebKit 上出现，改动后要用 WK 指定 WebKit 再跑一遍，只跑 Chrome 看不出来。
 - node tests/audit.cjs 是 2026-12-28 审查的回归测试，后面跟旧版目录可以看旧版哪些是红的，ONLY 可筛选。node tests/preview.cjs 随机编辑后核对分段预览（SEED、ROUNDS 可调）。node tests/update.cjs 检查离线缓存升级。
 - node tests/perf.cjs 用合成短文测试一万和十万篇。dur 为写入时间，ready 从开始写入算到索引就绪。这个测量包含浏览器开销，不能外推到长文库或真实手机。
 - 大文档另跑 node tests/bigdoc.cjs 和 node tests/bigdoc-open.cjs 文件名 轮数。MDR_BIGDOC_ONLY=1 只测当前版，MDR_BASE_DIR 指定一个完整的旧版目录来对比（默认基线 3fd2505 要连外网 CDN）。需要逐字对比旧单页版本时注意解析规则、公式标记和相对路径处理已有预期差异。
@@ -262,6 +263,19 @@
 - 数学站的预览原来只能整篇重排，preview.js 现在也支持 MathJax：原文没变的公式直接搬过来用（`poolMath`），公式里有宏定义或编号引用的文档（`MATH_SHARED`）退回整篇重排。
 - 分批排版时公式偏小、`\label` 重复打开报红，细节见数学站的 PROJECT_STATUS。
 - `releaseView` 的第二个参数表示「从阅读页去编辑页」，公式留给预览用；没用上的要靠 `forgetMath` 从 MathJax 清单里清掉，漏了会泄漏（tests/cycle.cjs 能查出来）。
+
+## 2026-12-30 Safari 上打开大文档卡几分钟
+
+用户反馈：iPhone 上打开 2.5 MB 的《高性价比人生指南》要几分钟，页面卡死。
+
+- **原因**：marked 每认一块，都拿 table、html、hr、blockquote、lheading 几条正则去试剩下的全文。它们都以 `^` 开头，Chrome 开头对不上就放弃；WebKit 碰到某些写法就从每个位置都试一遍（测出来的一种是「括号组至少重复 N 次」，如 `(?:-[\t ]*){3,}`；关掉正则 JIT 时连最普通的 `^zz` 也这样）。每认一块的代价 = 剩下的全文长度，平方级，而且全发生在第一屏之前（`blockLex` 是同步的），分时间片救不了它。第 18 条里「iPhone XS 1 分 50 秒、点了没反应」症状相同，很可能就是它。
+- **改法**（engine.js）：`onlyAtStart` 给块级规则加粘连标志 `y`；`mayHaveUnderline` 先看一眼有没有 `===` / `---` 行，没有就不跑下划线式标题的正则。它最多往下看 20 行，别去掉这个上限：第一版没有上限，全文没空行的文档每块都扫到文末，自己又造了个平方级（bigdoc.cjs 查出）。匹配结果不变。行内规则没动。
+- **实测**（WebKitGTK 2.52.6，390 宽，合成语料，旧 → 新）：0.2 / 0.4 / 0.8 MB 最长卡顿 1.7 / 6.0 / 23.8 秒，每大一倍慢四倍。2.5 MB 旧版第一屏要等 228 秒、整段冻住，新版第一屏 0.34 秒、全部排完 3.4 秒、最长卡顿 0.34 秒。Chrome 没有变快也没有变慢（0.8 MB 交替 14 轮，脚本中位数 325 / 331 ms）。
+- **没证实的**：iPhone 真机没测过；用户那份原文没拿到，用的是同样大小、同样结构的合成文档。2026-11 用 Playwright WebKit 测同一份文档没有这个现象，原因没查清，可能是引擎版本不同。
+- **试过、没采用**：给正文每个顶层元素加 `content-visibility: auto`。WebKitGTK 上全部排完 3.8 → 16 秒，最长卡顿 0.44 → 2.9 秒（同一轮里比的）。
+- **还剩的**：脚注文档仍整篇渲染，同样大小卡 2.4 秒；整章包在 `<details>` 里的最长卡 1.4 秒；降速 4 倍的 Chrome 全部排完仍要 20 秒以上（主要是给全文排字形，期间能看能滑）。
+- 怎么在 Linux 上跑 WebKit：`apt-get install webkit2gtk-driver xvfb`，用 `xvfb-run` 起 `WebKitWebDriver`，浏览器指定 `/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser`（带 `--automation`），页面放进 390 宽的 iframe。
+- **数学站要同步**：engine.js 两站共用，整份拷过去，再跑 `node tests/cache.cjs --write`。
 
 ### 版本回退
 
