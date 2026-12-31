@@ -276,10 +276,12 @@ async function renderAll(root, docs) {
     // 从编辑页回到阅读页（同一篇，分块渲染）：①渲染还没完就回到原位、之后不再挪 ②渲染中人自己滑了，渲染完不拽他
     let editBack = null;
     if (await c.ev("typeof renderChunked === 'function'")) {
+        // 目录在排版一开始就列出来了（render.js 的 startEarlyToc），排完的标志是它交给 generateTOC 核对过
+        await c.ev("window.__tocDone = () => !!document.querySelector('#toc-content .toc-link') && !(typeof earlyToc !== 'undefined' && earlyToc); true");
         await c.ev(`window.__eb = null; (async () => {
             const t = await (await fetch('/__doc/mixed')).text();
             await mutateDB(db=>Object.assign(db,{ folders: [{ id: 'root', name: '默认文件夹', isOpen: true }], files: [{ id: 'big1', title: '大文档', content: t, timestamp: Date.now(), isPinned: false, folderId: 'root' }] }));
-            const waitToc = async () => { for (let k = 0; k < 600 && !document.querySelector('#toc-content .toc-link'); k++) await new Promise(r => setTimeout(r, 50)); };
+            const waitToc = async () => { for (let k = 0; k < 600 && !window.__tocDone(); k++) await new Promise(r => setTimeout(r, 50)); };
             await openDoc('big1'); await waitToc();
             const res = {};
             for (const userScrolls of [false, true]) {
@@ -289,7 +291,7 @@ async function renderAll(root, docs) {
                 const p = switchState('read');
                 let reachedWhileRendering = false;
                 if (userScrolls) { await new Promise(r => setTimeout(r, 0)); vRead.scrollTop = 0; await new Promise(r => setTimeout(r, 120)); vRead.scrollTop = 400; }
-                const watch = setInterval(() => { if (!document.querySelector('#toc-content .toc-link') && Math.abs(vRead.scrollTop - want) < 2) reachedWhileRendering = true; }, 10);
+                const watch = setInterval(() => { if (!window.__tocDone() && Math.abs(vRead.scrollTop - want) < 2) reachedWhileRendering = true; }, 10);
                 await p; clearInterval(watch);
                 await new Promise(r => setTimeout(r, 300));
                 res[userScrolls ? 'userScrolled' : 'plain'] = { want, end: vRead.scrollTop, reachedWhileRendering };
@@ -346,7 +348,7 @@ async function renderAll(root, docs) {
             await switchState('home'); readerContent.textContent = '';   // 清掉上一个用例留下的正文，免得被它骗过
             const p1 = openDoc('big2');
             for (let k = 0; k < 2000 && !(currentState === 'read' && readerContent.children.length >= 5); k++) await sleep(2);
-            r.leftMidRender = !document.querySelector('#toc-content .toc-link');
+            r.leftMidRender = !window.__tocDone();
             await switchState('edit');
             const n1 = readerContent.children.length; await sleep(1500);
             r.staleOnLeave = { before: n1, after: readerContent.children.length };
@@ -355,9 +357,9 @@ async function renderAll(root, docs) {
             await switchState('home'); readerContent.textContent = '';
             const p2 = openDoc('big2');
             for (let k = 0; k < 2000 && !(currentState === 'read' && readerContent.children.length >= 200); k++) await sleep(2);
-            r.scrolledMidRender = !document.querySelector('#toc-content .toc-link');
+            r.scrolledMidRender = !window.__tocDone();
             vRead.scrollTop = 3000;   // 页面代码以外设的滚动（等同于人滑），不走 setReadScrollTop
-            await p2; for (let k = 0; k < 600 && !document.querySelector('#toc-content .toc-link'); k++) await sleep(50);
+            await p2; for (let k = 0; k < 600 && !window.__tocDone(); k++) await sleep(50);
             await sleep(400);
             await switchState('home');
             const pos = JSON.parse(localStorage.getItem('mdr-read-pos') || '{}').big2;
@@ -372,7 +374,7 @@ async function renderAll(root, docs) {
             ['pointerdown', 'pointerup', 'click'].forEach(t => vRead.dispatchEvent(new PointerEvent(t, { bubbles: true })));
             vRead.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
             document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
-            await p3; for (let k = 0; k < 600 && !document.querySelector('#toc-content .toc-link'); k++) await sleep(50);
+            await p3; for (let k = 0; k < 600 && !window.__tocDone(); k++) await sleep(50);
             await sleep(400);
             await switchState('home');
             r.tapPos = JSON.parse(localStorage.getItem('mdr-read-pos') || '{}').big2;
@@ -380,7 +382,7 @@ async function renderAll(root, docs) {
             // ③ 猜目录
             r.guess = [guessHasToc('---\\ntitle: x\\n---\\n正文\\n\\n***\\n'), guessHasToc('正文\\n\\n---\\n\\n正文'), guessHasToc('标题\\n---\\n'), guessHasToc('# 标题'), guessHasToc('---\\ntitle: x\\n---\\n## 有')];
             // ④ 另一个标签页改了正在看的这篇：不卡、换上后还在原位
-            await openDoc('big2'); for (let k = 0; k < 600 && !document.querySelector('#toc-content .toc-link'); k++) await sleep(50);
+            await openDoc('big2'); for (let k = 0; k < 600 && !window.__tocDone(); k++) await sleep(50);
             await sleep(300);
             vRead.scrollTop = 20000; await sleep(200);
             const before = vRead.scrollTop;

@@ -1,7 +1,7 @@
 # markdown-reader 现状与交接
 
 > 给下一次接手的人（包括换了会话的 Claude）。改这个仓库之前先读这份；改完如果改变了下面写的任何一条，回来更新。
-> 最后更新 2026-12-30。原有决策和历史测量保留在下方，当前入口见本节。
+> 最后更新 2026-12-31。原有决策和历史测量保留在下方，当前入口见本节。
 
 ## 当前状态
 
@@ -31,6 +31,7 @@
 - node tests/edge.cjs 检查加载失败重试、暂停续传、搜索跨页和离开清理。node tests/cycle.cjs 核对四十次开关后的元素、监听、预览和取消。node tests/offline.cjs 检查断网重开。
 - node tests/screen.cjs 核对 320、390、430、768、1280 以及结果跳转。node tests/compare.cjs 使用 tests/spec.json 执行固定 464 个 CommonMark 结构对照和长文、表格、公式测试。排除原始 HTML、图片等与扩展或净化冲突的样本。结构差异包含换行和扩展，不等于缺陷数。
 - node tests/anchor.cjs 核对块级规则补丁：跟原版 marked 逐条、逐篇比结果，并查切块用时是不是线性增长。平方级只在 WebKit 上出现，改动后要用 WK 指定 WebKit 再跑一遍，只跑 Chrome 看不出来。
+- node tests/toc.cjs 检查大文档排版途中的目录：一开始就列全、点没排到的章节会跳过去、排完跟正文一致，含随机文档（SEED、ROUNDS 可调）。
 - node tests/audit.cjs 是 2026-12-28 审查的回归测试，后面跟旧版目录可以看旧版哪些是红的，ONLY 可筛选。node tests/preview.cjs 随机编辑后核对分段预览（SEED、ROUNDS 可调）。node tests/update.cjs 检查离线缓存升级。
 - node tests/perf.cjs 用合成短文测试一万和十万篇。dur 为写入时间，ready 从开始写入算到索引就绪。这个测量包含浏览器开销，不能外推到长文库或真实手机。
 - 大文档另跑 node tests/bigdoc.cjs 和 node tests/bigdoc-open.cjs 文件名 轮数。MDR_BIGDOC_ONLY=1 只测当前版，MDR_BASE_DIR 指定一个完整的旧版目录来对比（默认基线 3fd2505 要连外网 CDN）。需要逐字对比旧单页版本时注意解析规则、公式标记和相对路径处理已有预期差异。
@@ -277,6 +278,17 @@
 - **还剩的**：脚注文档仍整篇渲染，同样大小卡 2.4 秒；整章包在 `<details>` 里的最长卡 1.4 秒；降速 4 倍的 Chrome 全部排完仍要 20 秒以上（主要是给全文排字形，期间能看能滑）。
 - 怎么在 Linux 上跑 WebKit：`apt-get install webkit2gtk-driver xvfb`，用 `xvfb-run` 起 `WebKitWebDriver`，浏览器指定 `/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser`（带 `--automation`），页面放进 390 宽的 iframe。
 - **数学站**：engine.js 两站共用，已整份拷到数学站的 `claude/kind-sagan-3bpyra` 分支，那边的实测数字见它的 PROJECT_STATUS。
+
+## 2026-12-31 大文档的目录提前列出来（两站同步）
+
+- **问题**：目录要等整篇排完才有。2.5 MB、1666 个公式的文档，Chrome 等 6 秒，WebKit 等 11 到 13 秒，慢设备更久；这段时间目录按钮点开是空的。
+- **改法**：标题在切分时就认出来了（`splitForChunkedRender` 返回的 `heads`），`renderChunked` 一开始就用它列目录（render.js 的 `startEarlyToc`）。每挂上一段，把这一段里的条目跟真正的标题元素对上。点到还没排到的先记着，排到了、下面也够一屏了才跳；人自己滑走就不跳。排完后 `generateTOC` 按正文核对，一致就原样留着，不一致才重做。
+- **实测**（390 宽，合成语料，旧 → 新）：目录出现的时间，WebKitGTK 2.52.6 上数学站 11.3 到 13.1 → 0.3 秒，Markdown 站（纯文字 2.6 MB）2.8 → 0.3 秒。全部排完的时间和最长卡顿没有变化。没有在 iPhone 真机上测过。
+- **改这里之前要知道**：
+  - 目录条目带 `content-visibility`，浏览器每画一帧都要逐条看可见性。2 万个标题时总时长 4.5 → 8.8 秒，所以超过 `EARLY_TOC_MAX`（1500）的照旧排完才列；手机上目录关着、还在排版时条目不参与排版（`.listing`），去掉它慢设备会多花一成以上。
+  - 「目录里有条目」不再等于「排完了」，要看 `earlyToc` 是不是空的（bigdoc.cjs 原来用前者当信号，已改）。
+  - 夹在一段文字中间的 `<h2>` 切分时认不出，排完才补上。带脚注、不能分批的文档还是排完才有目录。
+  - 测试里别用计时器等排版途中的时刻：排版任务优先，计时器经常等排完了才轮到，会测了个空。
 
 ### 版本回退
 
