@@ -1,19 +1,19 @@
 // Isolate the cache by Pages subdirectory. No document, attachment or third-party requests.
 const base=new URL('./',self.location.href);
 const prefix='reader-shell-'+base.pathname+'-';
-const cacheName=prefix+'06de993e8561';
+const cacheName=prefix+'bae0104daab6';
 const core={
  "apple-touch-icon.png": "79126c6503",
- "backup.js": "3072291bfb",
+ "backup.js": "7a07e4c919",
  "database.js": "75fdad2c95",
  "edit.js": "af9c379366",
- "engine.js": "2d4a8203d1",
+ "engine.js": "69cdea3394",
  "favicon-32.png": "a7c168822e",
  "files.js": "7a041b54d5",
  "home.js": "f7cc10f9e6",
  "icon.svg": "44596c5715",
- "index.html": "9aa2d4e895",
- "library.css": "e06a3882b2",
+ "index.html": "af2531a048",
+ "library.css": "f89d46c8e5",
  "outline.js": "11bb1c6f30",
  "preview.js": "bd63c65f1b",
  "render.js": "a25adba3a2",
